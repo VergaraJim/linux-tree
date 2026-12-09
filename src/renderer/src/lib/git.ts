@@ -21,6 +21,9 @@ export class GitError extends Error {
 
 export type PullStrategy = 'merge' | 'rebase' | 'ff-only'
 
+/** History order: `date` interleaves parallel branches by date, `topo` keeps each branch together. */
+export type LogOrder = 'date' | 'topo'
+
 // Normalised diff output regardless of user config (needed for patch building).
 const DIFF_OPTS = ['--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/']
 
@@ -227,8 +230,8 @@ export class Repo {
     return { staged, unstaged, conflicted }
   }
 
-  async log(limit: number, allBranches: boolean, remoteNames: string[]): Promise<Commit[]> {
-    const args = ['log', '--date-order', `--pretty=format:${LOG_FMT}`, `-n${limit}`, ...this.logScope(allBranches)]
+  async log(limit: number, allBranches: boolean, remoteNames: string[], order: LogOrder = 'date'): Promise<Commit[]> {
+    const args = ['log', orderFlag(order), `--pretty=format:${LOG_FMT}`, `-n${limit}`, ...this.logScope(allBranches)]
     const r = await window.api.git(this.path, args)
     if (!r.ok) {
       if (EMPTY_REPO.test(r.stderr)) return []
@@ -257,7 +260,8 @@ export class Repo {
     query: string,
     limit: number,
     allBranches: boolean,
-    remoteNames: string[]
+    remoteNames: string[],
+    order: LogOrder = 'date'
   ): Promise<{ commits: Commit[]; total: number }> {
     const q = query.trim()
     if (!q) return { commits: [], total: 0 }
@@ -276,7 +280,7 @@ export class Repo {
 
     // --grep and --author have to be separate runs: git ANDs them into one query.
     const grep = (field: 'grep' | 'author') =>
-      this.logOutput(['log', '-i', '--fixed-strings', `--${field}=${q}`, `--format=${HASH_FMT}`, ...scope])
+      this.logOutput(['log', '-i', '--fixed-strings', orderFlag(order), `--${field}=${q}`, `--format=${HASH_FMT}`, ...scope])
     const [byMessage, byAuthor] = await Promise.all([grep('grep'), grep('author')])
     for (const out of [byMessage, byAuthor]) {
       for (const c of parseHashes(out ?? '')) add(c.hash, c.date)
@@ -621,6 +625,12 @@ export class Repo {
   stashDrop(ref: string) {
     return this.run(['stash', 'drop', ref])
   }
+}
+
+/** History ordering flag for `git log`: date order interleaves branches, topological keeps
+ *  each branch's commits together. */
+function orderFlag(order: LogOrder): '--date-order' | '--topo-order' {
+  return order === 'topo' ? '--topo-order' : '--date-order'
 }
 
 function parseLog(out: string, remoteNames: string[]): Commit[] {

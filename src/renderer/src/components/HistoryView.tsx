@@ -1,7 +1,7 @@
-import { Button, Label, ListBox, SearchField, Select, Spinner, Tooltip } from '@heroui/react'
-import { Cloud, Copy, GitCommitHorizontal, GitMerge, Tag } from 'lucide-react'
+import { Button, Description, Dropdown, Label, ListBox, SearchField, Select, Spinner, Tooltip } from '@heroui/react'
+import { Check, ChevronDown, Cloud, Copy, GitCommitHorizontal, GitMerge, SlidersHorizontal, Tag } from 'lucide-react'
 import { memo, useEffect, useMemo, useRef, useState, type JSX, type MouseEvent } from 'react'
-import type { Repo } from '../lib/git'
+import type { LogOrder, Repo } from '../lib/git'
 import { readFlowConfig, type FlowConfig } from '../lib/gitflow'
 import type { Commit, CommitDetail, FileChange } from '../lib/types'
 import { assignBranches, layoutGraph, laneX, LANE_W, ROW_H, type BranchInfo, type GraphRow } from '../lib/graph'
@@ -30,6 +30,13 @@ export function HistoryView({ repo, reloadKey, remotes, selectRef, onCommitMenu,
   const [logRetry, setLogRetry] = useState(0)
   const [limit, setLimit] = useState(PAGE)
   const [allBranches, setAllBranches] = useState(true)
+  const [order, setOrder] = useState<LogOrder>(() => {
+    try {
+      return localStorage.getItem('historyOrder') === 'topo' ? 'topo' : 'date'
+    } catch {
+      return 'date'
+    }
+  })
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<Commit[]>([])
@@ -62,6 +69,15 @@ export function HistoryView({ repo, reloadKey, remotes, selectRef, onCommitMenu,
   const commitsRef = useRef<Commit[]>([])
   const resultsRef = useRef<Commit[]>([])
 
+  const changeOrder = (next: LogOrder) => {
+    setOrder(next)
+    try {
+      localStorage.setItem('historyOrder', next)
+    } catch {
+      // A blocked storage must not break the view.
+    }
+  }
+
   const commitQuery = (q: string) => {
     if (lastQuery.current === q) return
     lastQuery.current = q
@@ -76,7 +92,7 @@ export function HistoryView({ repo, reloadKey, remotes, selectRef, onCommitMenu,
     let cancelled = false
     setLogLoading(true)
     repo
-      .log(limit, allBranches, remotes)
+      .log(limit, allBranches, remotes, order)
       .then((c) => {
         if (cancelled) return
         setCommits(c)
@@ -94,7 +110,7 @@ export function HistoryView({ repo, reloadKey, remotes, selectRef, onCommitMenu,
     return () => {
       cancelled = true
     }
-  }, [repo, reloadKey, limit, allBranches, remotes.join(','), logRetry])
+  }, [repo, reloadKey, limit, allBranches, remotes.join(','), order, logRetry])
 
   // Load the git-flow config once per repo/reload; a missing config just means defaults.
   useEffect(() => {
@@ -129,7 +145,7 @@ export function HistoryView({ repo, reloadKey, remotes, selectRef, onCommitMenu,
     let cancelled = false
     setSearchError(null)
     repo
-      .searchLog(query, searchLimit, allBranches, remotes)
+      .searchLog(query, searchLimit, allBranches, remotes, order)
       .then((r) => {
         if (cancelled) return
         setResults(r.commits)
@@ -146,7 +162,7 @@ export function HistoryView({ repo, reloadKey, remotes, selectRef, onCommitMenu,
     return () => {
       cancelled = true
     }
-  }, [repo, reloadKey, query, searchLimit, allBranches, remotes.join(','), searchRetry])
+  }, [repo, reloadKey, query, searchLimit, allBranches, remotes.join(','), order, searchRetry])
 
   useEffect(() => {
     commitsRef.current = commits
@@ -375,12 +391,32 @@ export function HistoryView({ repo, reloadKey, remotes, selectRef, onCommitMenu,
             <SearchField.ClearButton />
           </SearchField.Group>
         </SearchField>
+        <Dropdown>
+          <Button variant="ghost" size="sm" className="h-8 gap-1.5">
+            <SlidersHorizontal className="size-4" />
+            View
+            <ChevronDown className="size-3.5 text-muted" />
+          </Button>
+          <Dropdown.Popover placement="bottom end" className="min-w-60">
+            <Dropdown.Menu aria-label="View options" onAction={() => changeOrder(order === 'topo' ? 'date' : 'topo')}>
+              <Dropdown.Section>
+                <Dropdown.Item id="topo" textValue="Topological order" variant="default">
+                  <span className="flex size-4 flex-none items-center justify-center text-muted">
+                    {order === 'topo' && <Check className="size-4" />}
+                  </span>
+                  <Label>Topological order</Label>
+                  <Description>Keep each branch’s commits together</Description>
+                </Dropdown.Item>
+              </Dropdown.Section>
+            </Dropdown.Menu>
+          </Dropdown.Popover>
+        </Dropdown>
         <span className="ml-auto text-xs text-muted tabular-nums">
           {query
             ? resultQuery === query
               ? `${results.length.toLocaleString()} of ${total.toLocaleString()} matches`
               : 'Searching…'
-            : `${commits.length.toLocaleString()} commits loaded`}
+            : `${commits.length.toLocaleString()} commits`}
         </span>
       </div>
 
