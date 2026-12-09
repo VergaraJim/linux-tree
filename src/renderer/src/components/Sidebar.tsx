@@ -1,6 +1,7 @@
 import { SearchField } from '@heroui/react'
-import { Archive, ChevronRight, Cloud, FileDiff, Folder, GitBranch, History, Plus, Tag } from 'lucide-react'
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { Archive, ChevronRight, Cloud, Folder, GitBranch, Plus, Tag } from 'lucide-react'
+import { useState, type MouseEvent, type ReactNode } from 'react'
+import { classify, FLOW_DEFAULTS, type FlowConfig } from '../lib/gitflow'
 import type { Branch, RepoState, Stash } from '../lib/types'
 
 export type View = 'status' | 'history'
@@ -31,19 +32,21 @@ function buildTree(branches: Branch[], keyPrefix: string, strip = 0): TreeNode {
   return root
 }
 
-function loadCollapsed(key: string): Set<string> {
+function loadCollapsed(key: string, fallback: string[] = []): Set<string> {
   try {
-    return new Set(JSON.parse(localStorage.getItem(key) || '[]'))
+    const raw = localStorage.getItem(key)
+    if (raw === null) return new Set(fallback)
+    return new Set(JSON.parse(raw))
   } catch {
-    return new Set()
+    return new Set(fallback)
   }
 }
+
+const DEFAULT_COLLAPSED = ['section:tags', 'section:remotes']
 
 interface Props {
   repoPath: string
   state: RepoState | null
-  view: View
-  onView: (v: View) => void
   onBranchOpen: (b: Branch) => void
   onBranchMenu: (e: MouseEvent, b: Branch) => void
   onRefSelect: (ref: string) => void
@@ -53,15 +56,29 @@ interface Props {
   onRemoteMenu: (e: MouseEvent, remote: string) => void
   onAddRemote: () => void
   onNewTag: () => void
-  autoRefresh?: TimerProps
+  /** git-flow config, or null when the repository has no git-flow setup. */
+  flow: FlowConfig | null
+  /** Opens the “start feature” dialog. */
+  onFlowStart: () => void
 }
 
 const ROW = 'list-row h-7 pr-2 text-[13px]'
 
 export function Sidebar(p: Props) {
-  const storageKey = `collapsed:${p.repoPath}`
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => loadCollapsed(storageKey))
+  const storageKey = `sidebarCollapsed:v2:${p.repoPath}`
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => loadCollapsed(storageKey, DEFAULT_COLLAPSED))
   const [filter, setFilter] = useState('')
+
+  /** The commit-graph colour of a git-flow role branch, or null for an ordinary branch. */
+  const roleColor = (name: string): string | null => {
+    const cfg = p.flow ?? FLOW_DEFAULTS
+    if (name === cfg.develop) return 'var(--lane-develop, #3ecf7f)'
+    if (name === cfg.main || name === 'master') return 'var(--lane-main, #ff9f1c)'
+    const kind = classify(name, cfg)?.type
+    if (kind === 'release') return 'var(--lane-release, #4fa3ff)'
+    if (kind === 'hotfix') return 'var(--lane-hotfix, #e5605a)'
+    return null
+  }
 
   const toggle = (key: string) => {
     setCollapsed((prev) => {
@@ -78,7 +95,6 @@ export function Sidebar(p: Props) {
   }
 
   const s = p.state
-  const changes = s ? s.status.staged.length + s.status.unstaged.length + s.status.conflicted.length : 0
   const local = s?.branches.filter((b) => !b.remote) ?? []
   // Remote-tracking branches grouped by remote (longest name wins, since remote names may contain "/").
   const remoteNames = s?.remotes ?? []
@@ -105,25 +121,48 @@ export function Sidebar(p: Props) {
   // Enter checks out the first matching local branch, else the first matching remote branch.
   const target: Branch | undefined = matchedLocal[0] ?? matchedRemotes[0]?.branches[0]
 
-  const branchRow = (b: Branch, label: string, depth: number, highlighted: boolean): ReactNode => (
-    <div
-      key={b.name}
-      className={`${ROW} ${b.current ? 'font-semibold' : ''} ${highlighted ? 'selected' : ''}`}
-      style={{ paddingLeft: 26 + depth * 14 }}
-      title={b.name + (b.upstream ? ` → ${b.upstream}` : '')}
-      onClick={() => p.onRefSelect(b.name)}
-      onDoubleClick={() => p.onBranchOpen(b)}
-      onContextMenu={(e) => p.onBranchMenu(e, b)}
-    >
-      {b.current ? (
-        <span className="flex size-4 flex-none items-center justify-center">
-          <span className="size-2 rounded-full bg-accent ring-4 ring-accent/20" />
-        </span>
-      ) : (
-        <GitBranch className="size-4 flex-none text-muted" />
-      )}
-      <span className="truncate">{label}</span>
-      <TrackBadges b={b} />
+  const branchRow = (b: Branch, label: string, depth: number, highlighted: boolean): ReactNode => {
+    // Remote rows carry the remote prefix; the role is decided by the short name.
+    const owner = b.remote
+      ? remoteNames.filter((r) => b.name.startsWith(r + '/')).sort((x, y) => y.length - x.length)[0]
+      : undefined
+    const role = roleColor(owner ? b.name.slice(owner.length + 1) : b.name)
+    const dot = role ?? 'var(--accent)'
+    return (
+      <div
+        key={b.name}
+        className={`${ROW} ${b.current ? 'font-semibold' : ''} ${highlighted ? 'selected' : ''}`}
+        style={{ paddingLeft: 26 + depth * 14 }}
+        title={b.name + (b.upstream ? ` → ${b.upstream}` : '')}
+        onClick={() => p.onRefSelect(b.name)}
+        onDoubleClick={() => p.onBranchOpen(b)}
+        onContextMenu={(e) => p.onBranchMenu(e, b)}
+      >
+        {b.current ? (
+          <span className="flex size-4 flex-none items-center justify-center">
+            <span className="size-2 rounded-full" style={{ background: dot, boxShadow: `0 0 0 4px color-mix(in oklab, ${dot} 25%, transparent)` }} />
+          </span>
+        ) : role ? (
+          <span className="flex size-4 flex-none items-center justify-center">
+            <span className="size-2 rounded-full" style={{ background: role }} />
+          </span>
+        ) : (
+          <GitBranch className="size-4 flex-none text-muted" />
+        )}
+        <span className="truncate">{label}</span>
+        <TrackBadges b={b} />
+      </div>
+    )
+  }
+
+  // git-flow is set up but there is no flow branch to finish or continue.
+  const hasFlowBranch = p.flow ? local.some((b) => classify(b.name, p.flow) !== null) : false
+  const flowHint = p.flow && !filtering && !hasFlowBranch && (
+    <div className="mx-1 mt-1 mb-1 rounded-lg border border-dashed border-separator px-2.5 py-2 text-xs text-muted">
+      No feature, release or hotfix branch{' · '}
+      <button type="button" className="text-accent hover:underline" onClick={p.onFlowStart}>
+        Start feature…
+      </button>
     </div>
   )
 
@@ -160,18 +199,13 @@ export function Sidebar(p: Props) {
 
   return (
     <aside className="flex w-64 flex-none flex-col overflow-y-auto px-2 pt-1 pb-6">
-      <div className="flex flex-col gap-0.5">
-        <NavItem current={p.view} onView={p.onView} v="status" icon={<FileDiff className="size-4" />} label="File status" badge={changes} />
-        <NavItem current={p.view} onView={p.onView} v="history" icon={<History className="size-4" />} label="History" />
-      </div>
-      {p.autoRefresh && <RefreshTimer {...p.autoRefresh} />}
       <SearchField
         aria-label="Filter branches and tags"
         variant="secondary"
         value={filter}
         onChange={setFilter}
         onSubmit={() => target && p.onBranchOpen(target)}
-        className="mt-2"
+        className="mt-1"
       >
         <SearchField.Group className="h-8 min-h-8">
           <SearchField.SearchIcon />
@@ -190,6 +224,7 @@ export function Sidebar(p: Props) {
       >
         {filtering ? matchedLocal.map((b) => branchRow(b, b.name, 0, highlighted(b))) : renderTree(buildTree(local, 'local'), 0)}
         {filtering && !matchedLocal.length && noMatches}
+        {flowHint}
       </Section>
       <Section
         collapsed={collapsed}
@@ -198,6 +233,7 @@ export function Sidebar(p: Props) {
         title="Tags"
         icon={<Tag className="size-3.5" />}
         count={filtering ? matchedTags.length : (s?.tags.length ?? 0)}
+        summary={s?.tags[0]}
         forceOpen={filtering}
         action={{ label: 'New tag', icon: <Plus className="size-3.5" />, onPress: p.onNewTag }}
       >
@@ -223,6 +259,7 @@ export function Sidebar(p: Props) {
         title="Remotes"
         icon={<Cloud className="size-3.5" />}
         count={filtering ? matchedRemoteCount : remoteNames.length}
+        summary={remoteNames.length ? remoteNames.join(', ') : undefined}
         forceOpen={filtering}
         action={{ label: 'Add remote', icon: <Plus className="size-3.5" />, onPress: p.onAddRemote }}
       >
@@ -308,6 +345,8 @@ function Section(props: {
   title: string
   icon: ReactNode
   count?: number
+  /** One-line preview shown in the header while the section is collapsed. */
+  summary?: string
   /** Shown open regardless of the stored collapsed state (used while filtering). */
   forceOpen?: boolean
   /** Small button at the end of the header (shown on hover). */
@@ -326,6 +365,9 @@ function Section(props: {
         <Chevron open={isOpen} />
         {props.icon}
         <span>{props.title}</span>
+        {props.summary && !isOpen && (
+          <span className="ml-1 min-w-0 truncate text-[11px] font-normal normal-case tracking-normal text-muted">{props.summary}</span>
+        )}
         {props.action && (
           <button
             type="button"
@@ -343,67 +385,6 @@ function Section(props: {
         {props.count !== undefined && <span className={`${props.action ? '' : 'ml-auto'} font-medium tabular-nums`}>{props.count}</span>}
       </div>
       {isOpen && <div className="mt-0.5">{props.children}</div>}
-    </div>
-  )
-}
-
-interface TimerProps {
-  ms: number
-  /** Stop the timer (tab in background, git operation running). */
-  paused: boolean
-  /** Restart the cycle when this changes (e.g. after any refresh). */
-  resetKey: number
-  onTick: () => Promise<void>
-}
-
-/** Faint line that fills up over `ms`, then runs `onTick` and starts over.
- *  Timing uses setTimeout (the animation is only visual), and stops while the window is hidden. */
-function RefreshTimer({ ms, paused, resetKey, onTick }: TimerProps) {
-  const [cycle, setCycle] = useState(0)
-  const [hidden, setHidden] = useState(() => document.hidden)
-  const tick = useRef(onTick)
-  tick.current = onTick
-
-  useEffect(() => {
-    const onVis = () => setHidden(document.hidden)
-    document.addEventListener('visibilitychange', onVis)
-    return () => document.removeEventListener('visibilitychange', onVis)
-  }, [])
-
-  const stopped = paused || hidden
-  useEffect(() => {
-    if (stopped) return
-    let alive = true
-    const t = setTimeout(async () => {
-      await tick.current()
-      if (alive) setCycle((c) => c + 1)
-    }, ms)
-    return () => {
-      alive = false
-      clearTimeout(t)
-    }
-  }, [stopped, resetKey, cycle, ms])
-
-  return (
-    <div className="px-2.5 pt-3 pb-1" title={`Branches and commits refresh every ${ms / 1000} seconds`}>
-      <div className="h-0.5 overflow-hidden rounded-full bg-foreground/[0.04]">
-        {!stopped && <div key={`${resetKey}:${cycle}`} className="refresh-timer h-full rounded-full bg-accent/30" style={{ animationDuration: `${ms}ms` }} />}
-      </div>
-    </div>
-  )
-}
-
-function NavItem(props: { current: View; onView: (v: View) => void; v: View; icon: ReactNode; label: string; badge?: number }) {
-  const active = props.current === props.v
-  return (
-    <div className={`list-row h-8 px-2.5 font-medium ${active ? 'selected text-foreground' : 'text-foreground/85'}`} onClick={() => props.onView(props.v)}>
-      <span className={active ? 'text-accent' : 'text-muted'}>{props.icon}</span>
-      {props.label}
-      {!!props.badge && (
-        <span className="ml-auto rounded-full bg-accent px-1.5 text-[11px] leading-[18px] font-semibold text-accent-foreground tabular-nums">
-          {props.badge}
-        </span>
-      )}
     </div>
   )
 }

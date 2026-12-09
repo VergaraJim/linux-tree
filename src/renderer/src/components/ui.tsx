@@ -1,5 +1,5 @@
 import { Button, Tooltip, toast } from '@heroui/react'
-import { AlertCircle } from 'lucide-react'
+import { AlertCircle, ChevronDown } from 'lucide-react'
 import { memo, type ReactNode } from 'react'
 
 // ---------- notifications ----------
@@ -106,27 +106,27 @@ interface ToolbarButtonProps {
   isDisabled?: boolean
   badge?: number
   highlight?: boolean
+  menu?: boolean
 }
 
-export function ToolbarButton({ icon, label, tooltip, onPress, isDisabled, badge, highlight }: ToolbarButtonProps) {
+export function ToolbarButton({ icon, label, tooltip, onPress, isDisabled, badge, highlight, menu }: ToolbarButtonProps) {
   const button = (
-      <Button
-        variant="ghost"
-        size="sm"
-        isDisabled={isDisabled}
-        onPress={onPress}
-        className={`relative h-12 min-w-14 flex-col gap-0.5 px-2 ${highlight ? 'text-warning' : 'text-foreground'}`}
-      >
-        <span className="relative">
-          {icon}
-          {!!badge && (
-            <span className="absolute -top-1.5 -right-2.5 min-w-4 rounded-full bg-accent px-1 text-center text-[10px] leading-4 font-semibold text-accent-foreground">
-              {badge > 99 ? '99+' : badge}
-            </span>
-          )}
+    <Button
+      variant="ghost"
+      size="sm"
+      isDisabled={isDisabled}
+      onPress={onPress}
+      className={`h-9 gap-1.5 px-2.5 text-[13px] font-medium ${highlight ? 'text-warning' : 'text-foreground'}`}
+    >
+      {icon}
+      <span>{label}</span>
+      {!!badge && (
+        <span className="rounded-full bg-accent px-1.5 text-[11px] leading-[18px] font-semibold tabular-nums text-accent-foreground">
+          {badge > 99 ? '99+' : badge}
         </span>
-        <span className={`text-[11px] font-medium ${highlight ? 'text-warning' : 'text-muted'}`}>{label}</span>
-      </Button>
+      )}
+      {menu && <ChevronDown className="size-3.5 text-muted" />}
+    </Button>
   )
   // Without a tooltip the Button is returned bare so it can act as a Dropdown trigger.
   if (!tooltip) return button
