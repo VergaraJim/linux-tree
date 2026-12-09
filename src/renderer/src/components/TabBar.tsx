@@ -17,6 +17,7 @@ export interface TabInfo {
 interface Props {
   tabs: TabInfo[]
   active: string | null
+  projectCount: number
   onSelect: (path: string | null) => void
   onClose: (path: string) => void
   onCloseOthers: (path: string) => void
@@ -40,7 +41,7 @@ export function tabNames(paths: string[]): Map<string, string> {
   )
 }
 
-export function TabBar({ tabs, active, onSelect, onClose, onCloseOthers, onCloseAll, onNew, onReorder, theme, onCycleTheme }: Props) {
+export function TabBar({ tabs, active, projectCount, onSelect, onClose, onCloseOthers, onCloseAll, onNew, onReorder, theme, onCycleTheme }: Props) {
   const [dragFrom, setDragFrom] = useState<number | null>(null)
   const [dropAt, setDropAt] = useState<number | null>(null)
   const [menu, setMenu] = useState<MenuState | null>(null)
@@ -67,16 +68,17 @@ export function TabBar({ tabs, active, onSelect, onClose, onCloseOthers, onClose
         <Button
           variant="ghost"
           size="sm"
-          aria-label="Home"
+          aria-label="Projects"
           onPress={() => onSelect(null)}
           className={`h-8 min-w-0 flex-none gap-2 rounded-lg px-2.5 text-[13px] font-semibold ${
             active === null ? 'bg-surface text-foreground shadow-surface' : 'text-muted'
           }`}
         >
           <AppLogo className="size-5" />
-          {tabs.length === 0 && <span>Linux Tree</span>}
+          <span>Projects</span>
+          <span className="rounded-full bg-default px-1.5 text-[11px] leading-[18px] font-medium text-muted">{projectCount}</span>
         </Button>
-        <Tooltip.Content>Home — recent repositories (Ctrl+T)</Tooltip.Content>
+        <Tooltip.Content>Projects (Ctrl+T)</Tooltip.Content>
       </Tooltip>
 
       {tabs.length > 0 && <div className="mx-0.5 h-5 w-px flex-none bg-separator" />}
@@ -147,7 +149,7 @@ export function TabBar({ tabs, active, onSelect, onClose, onCloseOthers, onClose
           <Button variant="ghost" size="sm" isIconOnly aria-label="New tab" onPress={onNew} className="size-8 min-w-8 flex-none rounded-lg text-muted">
             <Plus className="size-4" />
           </Button>
-          <Tooltip.Content>Open another repository (Ctrl+T)</Tooltip.Content>
+          <Tooltip.Content>Projects: open another repository (Ctrl+T)</Tooltip.Content>
         </Tooltip>
       </div>
 

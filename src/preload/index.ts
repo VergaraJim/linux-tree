@@ -11,6 +11,8 @@ const api = {
   git: (cwd: string, args: string[], opts?: { input?: string; env?: Record<string, string> }): Promise<GitResult> =>
     ipcRenderer.invoke('git:run', cwd, args, opts),
   exists: (cwd: string, p: string): Promise<boolean> => ipcRenderer.invoke('fs:exists', cwd, p),
+  /** File modification time in ms, or null if missing */
+  mtime: (cwd: string, p: string): Promise<number | null> => ipcRenderer.invoke('fs:mtime', cwd, p),
   /** Append lines to a file, skipping lines it already contains. Resolves to an error message or null. */
   appendLines: (cwd: string, file: string, lines: string[]): Promise<string | null> =>
     ipcRenderer.invoke('fs:appendLines', cwd, file, lines),
