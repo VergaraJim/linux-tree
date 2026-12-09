@@ -28,7 +28,8 @@ export function layoutGraph(commits: Commit[]): { rows: GraphRow[]; maxLanes: nu
   let lanes: (Lane | null)[] = []
   let maxLanes = 1
   const rows: GraphRow[] = []
-  for (const c of commits) {
+  for (let ci = 0; ci < commits.length; ci++) {
+    const c = commits[ci]
     const incoming: number[] = []
     for (let i = 0; i < lanes.length; i++) if (lanes[i]?.target === c.hash) incoming.push(i)
 
@@ -56,25 +57,37 @@ export function layoutGraph(commits: Commit[]): { rows: GraphRow[]; maxLanes: nu
     for (const i of incoming) lanes[i] = null
 
     const outs: { k: number; slot: number }[] = []
-    c.parents.forEach((p, k) => {
-      let slot: number
+    const nextHash = commits[ci + 1]?.hash
+    for (let k = 0; k < c.parents.length; k++) {
+      const p = c.parents[k]
       if (k === 0) {
         // The first parent takes this commit's own column, even when another
         // lane is already heading for the same commit: the edges run in
         // parallel and meet at the parent's node.
-        slot = col
+        lanes[col] = { target: p, child: c.hash, k }
+        outs.push({ k, slot: col })
+        continue
+      }
+      // When the parent is the very next commit and a lane is already heading
+      // for it, join that lane instead of opening a column that would bend out
+      // and straight back (a visible bump).
+      const existing = nextHash === p ? lanes.findIndex((l) => l?.target === p) : -1
+      if (existing !== -1) {
+        // The existing lane keeps its own edge; this one just arrives in it.
+        outs.push({ k, slot: existing })
+        continue
+      }
+      let slot: number
+      const free = lanes.findIndex((l, i) => i > col && l === null)
+      if (free !== -1) {
+        slot = free
       } else {
-        const free = lanes.findIndex((l, i) => i > col && l === null)
-        if (free !== -1) {
-          slot = free
-        } else {
-          slot = lanes.length
-          lanes.push(null)
-        }
+        slot = lanes.length
+        lanes.push(null)
       }
       lanes[slot] = { target: p, child: c.hash, k }
       outs.push({ k, slot })
-    })
+    }
 
     const after = lanes.slice()
     while (lanes.length && lanes[lanes.length - 1] === null) lanes.pop()
