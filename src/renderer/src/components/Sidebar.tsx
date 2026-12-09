@@ -1,6 +1,6 @@
 import { SearchField } from '@heroui/react'
-import { Archive, ChevronRight, Cloud, FileDiff, Folder, GitBranch, History, Plus, Tag } from 'lucide-react'
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { Archive, ChevronRight, Cloud, Folder, GitBranch, Plus, Tag } from 'lucide-react'
+import { useState, type MouseEvent, type ReactNode } from 'react'
 import type { Branch, RepoState, Stash } from '../lib/types'
 
 export type View = 'status' | 'history'
@@ -42,8 +42,6 @@ function loadCollapsed(key: string): Set<string> {
 interface Props {
   repoPath: string
   state: RepoState | null
-  view: View
-  onView: (v: View) => void
   onBranchOpen: (b: Branch) => void
   onBranchMenu: (e: MouseEvent, b: Branch) => void
   onRefSelect: (ref: string) => void
@@ -53,7 +51,6 @@ interface Props {
   onRemoteMenu: (e: MouseEvent, remote: string) => void
   onAddRemote: () => void
   onNewTag: () => void
-  autoRefresh?: TimerProps
 }
 
 const ROW = 'list-row h-7 pr-2 text-[13px]'
@@ -78,7 +75,6 @@ export function Sidebar(p: Props) {
   }
 
   const s = p.state
-  const changes = s ? s.status.staged.length + s.status.unstaged.length + s.status.conflicted.length : 0
   const local = s?.branches.filter((b) => !b.remote) ?? []
   // Remote-tracking branches grouped by remote (longest name wins, since remote names may contain "/").
   const remoteNames = s?.remotes ?? []
@@ -160,18 +156,13 @@ export function Sidebar(p: Props) {
 
   return (
     <aside className="flex w-64 flex-none flex-col overflow-y-auto px-2 pt-1 pb-6">
-      <div className="flex flex-col gap-0.5">
-        <NavItem current={p.view} onView={p.onView} v="status" icon={<FileDiff className="size-4" />} label="File status" badge={changes} />
-        <NavItem current={p.view} onView={p.onView} v="history" icon={<History className="size-4" />} label="History" />
-      </div>
-      {p.autoRefresh && <RefreshTimer {...p.autoRefresh} />}
       <SearchField
         aria-label="Filter branches and tags"
         variant="secondary"
         value={filter}
         onChange={setFilter}
         onSubmit={() => target && p.onBranchOpen(target)}
-        className="mt-2"
+        className="mt-1"
       >
         <SearchField.Group className="h-8 min-h-8">
           <SearchField.SearchIcon />
@@ -343,67 +334,6 @@ function Section(props: {
         {props.count !== undefined && <span className={`${props.action ? '' : 'ml-auto'} font-medium tabular-nums`}>{props.count}</span>}
       </div>
       {isOpen && <div className="mt-0.5">{props.children}</div>}
-    </div>
-  )
-}
-
-interface TimerProps {
-  ms: number
-  /** Stop the timer (tab in background, git operation running). */
-  paused: boolean
-  /** Restart the cycle when this changes (e.g. after any refresh). */
-  resetKey: number
-  onTick: () => Promise<void>
-}
-
-/** Faint line that fills up over `ms`, then runs `onTick` and starts over.
- *  Timing uses setTimeout (the animation is only visual), and stops while the window is hidden. */
-function RefreshTimer({ ms, paused, resetKey, onTick }: TimerProps) {
-  const [cycle, setCycle] = useState(0)
-  const [hidden, setHidden] = useState(() => document.hidden)
-  const tick = useRef(onTick)
-  tick.current = onTick
-
-  useEffect(() => {
-    const onVis = () => setHidden(document.hidden)
-    document.addEventListener('visibilitychange', onVis)
-    return () => document.removeEventListener('visibilitychange', onVis)
-  }, [])
-
-  const stopped = paused || hidden
-  useEffect(() => {
-    if (stopped) return
-    let alive = true
-    const t = setTimeout(async () => {
-      await tick.current()
-      if (alive) setCycle((c) => c + 1)
-    }, ms)
-    return () => {
-      alive = false
-      clearTimeout(t)
-    }
-  }, [stopped, resetKey, cycle, ms])
-
-  return (
-    <div className="px-2.5 pt-3 pb-1" title={`Branches and commits refresh every ${ms / 1000} seconds`}>
-      <div className="h-0.5 overflow-hidden rounded-full bg-foreground/[0.04]">
-        {!stopped && <div key={`${resetKey}:${cycle}`} className="refresh-timer h-full rounded-full bg-accent/30" style={{ animationDuration: `${ms}ms` }} />}
-      </div>
-    </div>
-  )
-}
-
-function NavItem(props: { current: View; onView: (v: View) => void; v: View; icon: ReactNode; label: string; badge?: number }) {
-  const active = props.current === props.v
-  return (
-    <div className={`list-row h-8 px-2.5 font-medium ${active ? 'selected text-foreground' : 'text-foreground/85'}`} onClick={() => props.onView(props.v)}>
-      <span className={active ? 'text-accent' : 'text-muted'}>{props.icon}</span>
-      {props.label}
-      {!!props.badge && (
-        <span className="ml-auto rounded-full bg-accent px-1.5 text-[11px] leading-[18px] font-semibold text-accent-foreground tabular-nums">
-          {props.badge}
-        </span>
-      )}
     </div>
   )
 }
