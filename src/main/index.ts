@@ -138,6 +138,14 @@ ipcMain.handle('tmp:write', (_e, content: string) => {
   return p
 })
 ipcMain.handle('fs:exists', (_e, cwd: string, p: string) => existsSync(resolve(cwd, p)))
+// File modification time in ms, or null when the file does not exist.
+ipcMain.handle('fs:mtime', (_e, cwd: string, p: string): number | null => {
+  try {
+    return statSync(resolve(cwd, p)).mtimeMs
+  } catch {
+    return null
+  }
+})
 // Append lines to a file (an ignore file), skipping lines already present exactly.
 // Returns an error message, or null on success.
 ipcMain.handle('fs:appendLines', (_e, cwd: string, file: string, lines: string[]): string | null => {

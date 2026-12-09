@@ -15,7 +15,6 @@ interface StoredSettings {
   active?: string | null
 }
 
-const MAX_RECENT = 30
 const Workspace = memo(RepoWorkspace)
 
 // Ctrl+W, Ctrl+N, Ctrl+1-9 etc. must not fire while the user is typing or while a dialog is open.
@@ -82,7 +81,7 @@ export default function App() {
   // ---------- tabs ----------
 
   const addTab = useCallback((top: string) => {
-    setRecent((prev) => [{ path: top, lastOpened: Date.now() }, ...prev.filter((r) => r.path !== top)].slice(0, MAX_RECENT))
+    setRecent((prev) => [{ path: top, lastOpened: Date.now() }, ...prev.filter((r) => r.path !== top)])
     setTabs((prev) => {
       if (prev.includes(top)) return prev
       const at = activeRef.current ? prev.indexOf(activeRef.current) + 1 : prev.length
@@ -149,9 +148,31 @@ export default function App() {
     })
   }, [openRepo])
 
+  const names = useMemo(() => tabNames(tabs), [tabs])
+
   const closeTab = useCallback(
     (p: string) => {
       const i = tabs.indexOf(p)
+      const next = tabs.filter((t) => t !== p)
+      setTabs(next)
+      if (active === p) setActive(next[i] ?? next[i - 1] ?? null)
+      setTabInfo(({ [p]: _, ...rest }) => rest)
+      const name = names.get(p) ?? p.split('/').filter(Boolean).pop() ?? p
+      toast('Tab closed', {
+        description: `${name} is still in Projects.`,
+        timeout: 4000,
+        actionProps: { children: 'Reopen', variant: 'secondary', size: 'sm', onPress: () => addTab(p) }
+      })
+    },
+    [tabs, active, names, addTab]
+  )
+
+  /** Drop a project from the list; if its tab is open, close it silently (no toast). */
+  const removeProject = useCallback(
+    (p: string) => {
+      setRecent((prev) => prev.filter((r) => r.path !== p))
+      const i = tabs.indexOf(p)
+      if (i === -1) return
       const next = tabs.filter((t) => t !== p)
       setTabs(next)
       if (active === p) setActive(next[i] ?? next[i - 1] ?? null)
@@ -242,7 +263,6 @@ export default function App() {
 
   // ---------- render ----------
 
-  const names = useMemo(() => tabNames(tabs), [tabs])
   const tabList: TabInfo[] = tabs.map((p) => ({ path: p, name: names.get(p) ?? p, ...tabInfo[p] }))
 
   useEffect(() => {
@@ -256,6 +276,7 @@ export default function App() {
       <TabBar
         tabs={tabList}
         active={active}
+        projectCount={recent.length}
         onSelect={setActive}
         onClose={closeTab}
         onCloseOthers={closeOtherTabs}
@@ -273,7 +294,7 @@ export default function App() {
             onOpen={openRepo}
             onPick={pickRepo}
             onNew={() => setNewRepo(true)}
-            onRemove={(p) => setRecent((prev) => prev.filter((r) => r.path !== p))}
+            onRemove={removeProject}
           />
         )}
         {tabs.map((p) => (
