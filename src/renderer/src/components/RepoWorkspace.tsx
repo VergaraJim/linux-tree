@@ -1057,8 +1057,12 @@ export function RepoWorkspace({ path, active, onStateChange }: Props) {
               status={state.status}
               reloadKey={reloadKey}
               operation={state.operation}
+              branch={head}
+              ahead={currentBranch?.ahead ?? 0}
               run={run}
               onCommit={doCommit}
+              onPush={doPush}
+              onShowHistory={() => setView('history')}
               onFileMenu={fileMenu}
               onError={onError}
             />
