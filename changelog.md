@@ -1,3 +1,8 @@
+# 1.0.7
+
+- Projects page: tiles for every repository with current branch, ahead/behind origin, uncommitted changes, last commit and last fetch
+- Closing a tab keeps the project in Projects, with a Reopen toast
+
 # 1.0.6
 
 - Instance lock and shutdown protection
