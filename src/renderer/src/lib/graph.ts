@@ -1,46 +1,84 @@
 import type { Commit } from './types'
 
+/**
+ * A lane is an edge on its way down to a parent commit.
+ * It starts at `child` and stays in its column until it reaches `target`.
+ */
+export interface Lane {
+  target: string // parent hash this edge is going to
+  child: string // hash of the commit the edge starts at
+  k: number // index of target in child.parents (0 = first parent)
+}
+
 export interface GraphRow {
-  col: number
-  before: (string | null)[] // lanes entering the row from above
-  after: (string | null)[] // lanes leaving the row downward
+  col: number // column of this commit's node
+  tip: boolean // no lane was waiting for this commit
+  before: (Lane | null)[] // lanes entering the row from above
+  after: (Lane | null)[] // lanes leaving the row downward
+  outs: { k: number; slot: number }[] // edges that start at this node: parent k leaves in column `slot`
 }
 
 /**
  * Lane assignment for a commit list in display order (newest first).
- * Each lane holds the hash of the commit it is "waiting for".
+ * Every lane carries one edge all the way down to its parent's node, so a
+ * lane never bends into another column and tips have no line above them.
  */
 export function layoutGraph(commits: Commit[]): { rows: GraphRow[]; maxLanes: number } {
-  let lanes: (string | null)[] = []
+  let lanes: (Lane | null)[] = []
   let maxLanes = 1
   const rows: GraphRow[] = []
   for (const c of commits) {
-    let col = lanes.indexOf(c.hash)
-    if (col === -1) {
-      col = lanes.indexOf(null)
-      if (col === -1) {
+    const incoming: number[] = []
+    for (let i = 0; i < lanes.length; i++) if (lanes[i]?.target === c.hash) incoming.push(i)
+
+    let col: number
+    let tip: boolean
+    if (incoming.length) {
+      col = incoming[0]
+      tip = false
+    } else {
+      tip = true
+      const free = lanes.indexOf(null)
+      if (free === -1) {
         col = lanes.length
         lanes.push(null)
+      } else {
+        col = free
       }
-      lanes[col] = c.hash
     }
+
     const before = lanes.slice()
-    const after = lanes.map((h) => (h === c.hash ? null : h))
-    const [first, ...rest] = c.parents
-    if (first && !after.includes(first)) after[col] = first
-    for (const p of rest) {
-      if (after.includes(p)) continue
-      let free = after.indexOf(null)
-      if (free === -1) {
-        free = after.length
-        after.push(null)
+    // A tip lands on a free slot, which the slice may not have reached yet.
+    while (before.length <= col) before.push(null)
+
+    // Free every lane that arrived here; lanes never move to another column.
+    for (const i of incoming) lanes[i] = null
+
+    const outs: { k: number; slot: number }[] = []
+    c.parents.forEach((p, k) => {
+      let slot: number
+      if (k === 0) {
+        // The first parent takes this commit's own column, even when another
+        // lane is already heading for the same commit: the edges run in
+        // parallel and meet at the parent's node.
+        slot = col
+      } else {
+        const free = lanes.findIndex((l, i) => i > col && l === null)
+        if (free !== -1) {
+          slot = free
+        } else {
+          slot = lanes.length
+          lanes.push(null)
+        }
       }
-      after[free] = p
-    }
-    while (after.length && after[after.length - 1] === null) after.pop()
-    rows.push({ col, before, after })
-    lanes = after
-    maxLanes = Math.max(maxLanes, before.length, after.length)
+      lanes[slot] = { target: p, child: c.hash, k }
+      outs.push({ k, slot })
+    })
+
+    const after = lanes.slice()
+    while (lanes.length && lanes[lanes.length - 1] === null) lanes.pop()
+    rows.push({ col, tip, before, after, outs })
+    maxLanes = Math.max(maxLanes, before.length, after.length, col + 1)
   }
   return { rows, maxLanes }
 }

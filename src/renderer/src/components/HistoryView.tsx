@@ -406,7 +406,9 @@ export function HistoryView({ repo, reloadKey, remotes, selectRef, onCommitMenu,
                     }}
                   >
                     <div className="flex-none" style={{ width: graphCol }}>
-                      {!filtered && <GraphCell commit={c} row={graph.rows[gi]} width={graphCol} />}
+                      {!filtered && (
+                        <GraphCell commit={c} row={graph.rows[gi]} width={graphCol} fadeOut={!filtered && commits.length >= limit && i === list.length - 1} />
+                      )}
                     </div>
                     <div className="flex min-w-40 flex-1 items-center gap-1.5 px-2">
                       {c.refs.map((r) => (
@@ -540,7 +542,7 @@ function CommitMeta({ detail, onSelect }: { detail: CommitDetail; onSelect: (has
   )
 }
 
-const GraphCell = memo(function GraphCell({ commit: c, row, width }: { commit: Commit; row: GraphRow; width: number }) {
+const GraphCell = memo(function GraphCell({ commit: c, row, width, fadeOut }: { commit: Commit; row: GraphRow; width: number; fadeOut?: boolean }) {
   const mid = ROW_H / 2
   const els: JSX.Element[] = []
   const seg = (key: string, x1: number, y1: number, x2: number, y2: number, color: string) => {
@@ -551,24 +553,34 @@ const GraphCell = memo(function GraphCell({ commit: c, row, width }: { commit: C
       els.push(<path key={key} d={`M${x1} ${y1} C${x1} ${my} ${x2} ${my} ${x2} ${y2}`} stroke={color} strokeWidth={2} fill="none" />)
     }
   }
-  row.before.forEach((h, i) => {
-    if (!h) return
-    if (h === c.hash) seg(`in${i}`, laneX(i), 0, laneX(row.col), mid, laneColor(i))
-    else {
-      const j = row.after.indexOf(h)
-      if (j !== -1) seg(`pass${i}`, laneX(i), 0, laneX(j), ROW_H, laneColor(j))
-    }
+  // Lanes entering from above: the ones heading for this commit end at its
+  // node, every other edge carries straight on down its own column.
+  row.before.forEach((lane, i) => {
+    if (!lane) return
+    if (lane.target === c.hash) seg(`in${i}`, laneX(i), 0, laneX(row.col), mid, laneColor(i))
+    else seg(`pass${i}`, laneX(i), 0, laneX(i), ROW_H, laneColor(i))
   })
-  c.parents.forEach((p, k) => {
-    const j = row.after.indexOf(p)
-    if (j !== -1) seg(`out${k}`, laneX(row.col), mid, laneX(j), ROW_H, laneColor(k === 0 ? row.col : j))
-  })
+  // Edges that start at this node, each still in its own column all the way down.
+  for (const out of row.outs) {
+    seg(`out${out.k}`, laneX(row.col), mid, laneX(out.slot), ROW_H, laneColor(out.k === 0 ? row.col : out.slot))
+  }
   const color = laneColor(row.col)
   const x = laneX(row.col)
   const isHead = c.refs.some((r) => r.kind === 'head')
   return (
     <svg width={width} height={ROW_H} className="block">
-      {els}
+      {fadeOut && (
+        <defs>
+          <linearGradient id="lt-graph-fade-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="#fff" stopOpacity="1" />
+            <stop offset="1" stopColor="#fff" stopOpacity="0" />
+          </linearGradient>
+          <mask id="lt-graph-fade" maskUnits="userSpaceOnUse" x="0" y="0" width={width} height={ROW_H}>
+            <rect x="0" y="0" width={width} height={ROW_H} fill="url(#lt-graph-fade-grad)" />
+          </mask>
+        </defs>
+      )}
+      {fadeOut ? <g mask="url(#lt-graph-fade)">{els}</g> : els}
       {isHead && <circle cx={x} cy={mid} r={8} fill="none" stroke="var(--accent)" strokeWidth={2} />}
       {c.parents.length > 1 ? (
         <circle cx={x} cy={mid} r={4.5} fill="var(--graph-bg)" stroke={color} strokeWidth={2.5} />
