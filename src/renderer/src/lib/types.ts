@@ -27,6 +27,8 @@ export interface FileChange {
   path: string
   oldPath?: string
   status: string // single letter: M A D R C U ?
+  additions?: number // undefined for binary files
+  deletions?: number
 }
 
 export interface WorkingStatus {

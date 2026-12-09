@@ -21,6 +21,9 @@ export class GitError extends Error {
 
 export type PullStrategy = 'merge' | 'rebase' | 'ff-only'
 
+/** History order: `date` interleaves parallel branches by date, `topo` keeps each branch together. */
+export type LogOrder = 'date' | 'topo'
+
 // Normalised diff output regardless of user config (needed for patch building).
 const DIFF_OPTS = ['--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/']
 
@@ -227,8 +230,8 @@ export class Repo {
     return { staged, unstaged, conflicted }
   }
 
-  async log(limit: number, allBranches: boolean, remoteNames: string[]): Promise<Commit[]> {
-    const args = ['log', '--date-order', `--pretty=format:${LOG_FMT}`, `-n${limit}`, ...this.logScope(allBranches)]
+  async log(limit: number, allBranches: boolean, remoteNames: string[], order: LogOrder = 'date'): Promise<Commit[]> {
+    const args = ['log', orderFlag(order), `--pretty=format:${LOG_FMT}`, `-n${limit}`, ...this.logScope(allBranches)]
     const r = await window.api.git(this.path, args)
     if (!r.ok) {
       if (EMPTY_REPO.test(r.stderr)) return []
@@ -257,7 +260,8 @@ export class Repo {
     query: string,
     limit: number,
     allBranches: boolean,
-    remoteNames: string[]
+    remoteNames: string[],
+    order: LogOrder = 'date'
   ): Promise<{ commits: Commit[]; total: number }> {
     const q = query.trim()
     if (!q) return { commits: [], total: 0 }
@@ -276,7 +280,7 @@ export class Repo {
 
     // --grep and --author have to be separate runs: git ANDs them into one query.
     const grep = (field: 'grep' | 'author') =>
-      this.logOutput(['log', '-i', '--fixed-strings', `--${field}=${q}`, `--format=${HASH_FMT}`, ...scope])
+      this.logOutput(['log', '-i', '--fixed-strings', orderFlag(order), `--${field}=${q}`, `--format=${HASH_FMT}`, ...scope])
     const [byMessage, byAuthor] = await Promise.all([grep('grep'), grep('author')])
     for (const out of [byMessage, byAuthor]) {
       for (const c of parseHashes(out ?? '')) add(c.hash, c.date)
@@ -339,14 +343,18 @@ export class Repo {
     const fmt = ['%H', '%P', '%an', '%ae', '%at', '%cn', '%B'].join(FS)
     const head = await this.run(['show', '-s', `--format=${fmt}`, hash])
     const [h, parents, author, email, at, committer, body] = head.split(FS)
-    const names = await this.run([
-      'show',
-      '--format=',
-      '--name-status',
-      '-z',
-      '--diff-merges=first-parent',
-      hash
+    const [names, numstat] = await Promise.all([
+      this.run(['show', '--format=', '--name-status', '-z', '--diff-merges=first-parent', hash]),
+      this.run(['show', '--format=', '--numstat', '-z', '--diff-merges=first-parent', hash])
     ])
+    const files = parseNameStatus(names)
+    const counts = parseNumstat(numstat)
+    for (const f of files) {
+      const c = counts.get(f.path)
+      if (!c) continue
+      f.additions = c.additions
+      f.deletions = c.deletions
+    }
     return {
       hash: h,
       parents: parents ? parents.split(' ') : [],
@@ -355,7 +363,7 @@ export class Repo {
       date: +at,
       committer,
       body: body.trim(),
-      files: parseNameStatus(names)
+      files
     }
   }
 
@@ -619,6 +627,12 @@ export class Repo {
   }
 }
 
+/** History ordering flag for `git log`: date order interleaves branches, topological keeps
+ *  each branch's commits together. */
+function orderFlag(order: LogOrder): '--date-order' | '--topo-order' {
+  return order === 'topo' ? '--topo-order' : '--date-order'
+}
+
 function parseLog(out: string, remoteNames: string[]): Commit[] {
   return out
     .split(RS)
@@ -689,4 +703,33 @@ function parseNameStatus(out: string): FileChange[] {
     }
   }
   return files
+}
+
+/** Parse `git show --numstat -z` output: `add\tdel\tpath\0`, or `add\tdel\t\0old\0new\0` for
+ *  renames/copies. `-` counts mean binary, so the counts stay undefined there. */
+function parseNumstat(out: string): Map<string, { additions?: number; deletions?: number }> {
+  const res = new Map<string, { additions?: number; deletions?: number }>()
+  const parts = out.split('\0')
+  for (let i = 0; i < parts.length; i++) {
+    const rec = parts[i]
+    if (!rec) continue
+    const t1 = rec.indexOf('\t')
+    const t2 = rec.indexOf('\t', t1 + 1)
+    if (t1 < 0 || t2 < 0) continue
+    const a = rec.slice(0, t1)
+    const d = rec.slice(t1 + 1, t2)
+    let path = rec.slice(t2 + 1)
+    if (!path) {
+      // Rename/copy: the record ends with an empty path; the old and new paths follow.
+      path = parts[i + 2] ?? ''
+      i += 2
+    }
+    if (!path) continue
+    if (a === '-' || d === '-') {
+      res.set(path, {})
+      continue
+    }
+    res.set(path, { additions: +a, deletions: +d })
+  }
+  return res
 }
