@@ -1040,6 +1040,8 @@ export function RepoWorkspace({ path, active, onStateChange }: Props) {
           onStashMenu={stashMenu}
           onRemoteMenu={remoteMenu}
           onAddRemote={() => addRemote()}
+          flow={flow}
+          onFlowStart={() => flowStart('feature')}
           onNewTag={() => {
             if (!state?.headHash) return onError('Create a commit before tagging.')
             tagDialog('HEAD', head ?? state.headHash.slice(0, 7))

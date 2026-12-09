@@ -1,6 +1,7 @@
 import { SearchField } from '@heroui/react'
 import { Archive, ChevronRight, Cloud, Folder, GitBranch, Plus, Tag } from 'lucide-react'
 import { useState, type MouseEvent, type ReactNode } from 'react'
+import { classify, FLOW_DEFAULTS, type FlowConfig } from '../lib/gitflow'
 import type { Branch, RepoState, Stash } from '../lib/types'
 
 export type View = 'status' | 'history'
@@ -31,13 +32,17 @@ function buildTree(branches: Branch[], keyPrefix: string, strip = 0): TreeNode {
   return root
 }
 
-function loadCollapsed(key: string): Set<string> {
+function loadCollapsed(key: string, fallback: string[] = []): Set<string> {
   try {
-    return new Set(JSON.parse(localStorage.getItem(key) || '[]'))
+    const raw = localStorage.getItem(key)
+    if (raw === null) return new Set(fallback)
+    return new Set(JSON.parse(raw))
   } catch {
-    return new Set()
+    return new Set(fallback)
   }
 }
+
+const DEFAULT_COLLAPSED = ['section:tags', 'section:remotes']
 
 interface Props {
   repoPath: string
@@ -51,14 +56,29 @@ interface Props {
   onRemoteMenu: (e: MouseEvent, remote: string) => void
   onAddRemote: () => void
   onNewTag: () => void
+  /** git-flow config, or null when the repository has no git-flow setup. */
+  flow: FlowConfig | null
+  /** Opens the “start feature” dialog. */
+  onFlowStart: () => void
 }
 
 const ROW = 'list-row h-7 pr-2 text-[13px]'
 
 export function Sidebar(p: Props) {
-  const storageKey = `collapsed:${p.repoPath}`
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => loadCollapsed(storageKey))
+  const storageKey = `sidebarCollapsed:v2:${p.repoPath}`
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => loadCollapsed(storageKey, DEFAULT_COLLAPSED))
   const [filter, setFilter] = useState('')
+
+  /** The commit-graph colour of a git-flow role branch, or null for an ordinary branch. */
+  const roleColor = (name: string): string | null => {
+    const cfg = p.flow ?? FLOW_DEFAULTS
+    if (name === cfg.develop) return 'var(--lane-develop, #3ecf7f)'
+    if (name === cfg.main || name === 'master') return 'var(--lane-main, #ff9f1c)'
+    const kind = classify(name, cfg)?.type
+    if (kind === 'release') return 'var(--lane-release, #4fa3ff)'
+    if (kind === 'hotfix') return 'var(--lane-hotfix, #e5605a)'
+    return null
+  }
 
   const toggle = (key: string) => {
     setCollapsed((prev) => {
@@ -101,25 +121,48 @@ export function Sidebar(p: Props) {
   // Enter checks out the first matching local branch, else the first matching remote branch.
   const target: Branch | undefined = matchedLocal[0] ?? matchedRemotes[0]?.branches[0]
 
-  const branchRow = (b: Branch, label: string, depth: number, highlighted: boolean): ReactNode => (
-    <div
-      key={b.name}
-      className={`${ROW} ${b.current ? 'font-semibold' : ''} ${highlighted ? 'selected' : ''}`}
-      style={{ paddingLeft: 26 + depth * 14 }}
-      title={b.name + (b.upstream ? ` → ${b.upstream}` : '')}
-      onClick={() => p.onRefSelect(b.name)}
-      onDoubleClick={() => p.onBranchOpen(b)}
-      onContextMenu={(e) => p.onBranchMenu(e, b)}
-    >
-      {b.current ? (
-        <span className="flex size-4 flex-none items-center justify-center">
-          <span className="size-2 rounded-full bg-accent ring-4 ring-accent/20" />
-        </span>
-      ) : (
-        <GitBranch className="size-4 flex-none text-muted" />
-      )}
-      <span className="truncate">{label}</span>
-      <TrackBadges b={b} />
+  const branchRow = (b: Branch, label: string, depth: number, highlighted: boolean): ReactNode => {
+    // Remote rows carry the remote prefix; the role is decided by the short name.
+    const owner = b.remote
+      ? remoteNames.filter((r) => b.name.startsWith(r + '/')).sort((x, y) => y.length - x.length)[0]
+      : undefined
+    const role = roleColor(owner ? b.name.slice(owner.length + 1) : b.name)
+    const dot = role ?? 'var(--accent)'
+    return (
+      <div
+        key={b.name}
+        className={`${ROW} ${b.current ? 'font-semibold' : ''} ${highlighted ? 'selected' : ''}`}
+        style={{ paddingLeft: 26 + depth * 14 }}
+        title={b.name + (b.upstream ? ` → ${b.upstream}` : '')}
+        onClick={() => p.onRefSelect(b.name)}
+        onDoubleClick={() => p.onBranchOpen(b)}
+        onContextMenu={(e) => p.onBranchMenu(e, b)}
+      >
+        {b.current ? (
+          <span className="flex size-4 flex-none items-center justify-center">
+            <span className="size-2 rounded-full" style={{ background: dot, boxShadow: `0 0 0 4px color-mix(in oklab, ${dot} 25%, transparent)` }} />
+          </span>
+        ) : role ? (
+          <span className="flex size-4 flex-none items-center justify-center">
+            <span className="size-2 rounded-full" style={{ background: role }} />
+          </span>
+        ) : (
+          <GitBranch className="size-4 flex-none text-muted" />
+        )}
+        <span className="truncate">{label}</span>
+        <TrackBadges b={b} />
+      </div>
+    )
+  }
+
+  // git-flow is set up but there is no flow branch to finish or continue.
+  const hasFlowBranch = p.flow ? local.some((b) => classify(b.name, p.flow) !== null) : false
+  const flowHint = p.flow && !filtering && !hasFlowBranch && (
+    <div className="mx-1 mt-1 mb-1 rounded-lg border border-dashed border-separator px-2.5 py-2 text-xs text-muted">
+      No feature, release or hotfix branch{' · '}
+      <button type="button" className="text-accent hover:underline" onClick={p.onFlowStart}>
+        Start feature…
+      </button>
     </div>
   )
 
@@ -181,6 +224,7 @@ export function Sidebar(p: Props) {
       >
         {filtering ? matchedLocal.map((b) => branchRow(b, b.name, 0, highlighted(b))) : renderTree(buildTree(local, 'local'), 0)}
         {filtering && !matchedLocal.length && noMatches}
+        {flowHint}
       </Section>
       <Section
         collapsed={collapsed}
@@ -189,6 +233,7 @@ export function Sidebar(p: Props) {
         title="Tags"
         icon={<Tag className="size-3.5" />}
         count={filtering ? matchedTags.length : (s?.tags.length ?? 0)}
+        summary={s?.tags[0]}
         forceOpen={filtering}
         action={{ label: 'New tag', icon: <Plus className="size-3.5" />, onPress: p.onNewTag }}
       >
@@ -214,6 +259,7 @@ export function Sidebar(p: Props) {
         title="Remotes"
         icon={<Cloud className="size-3.5" />}
         count={filtering ? matchedRemoteCount : remoteNames.length}
+        summary={remoteNames.length ? remoteNames.join(', ') : undefined}
         forceOpen={filtering}
         action={{ label: 'Add remote', icon: <Plus className="size-3.5" />, onPress: p.onAddRemote }}
       >
@@ -299,6 +345,8 @@ function Section(props: {
   title: string
   icon: ReactNode
   count?: number
+  /** One-line preview shown in the header while the section is collapsed. */
+  summary?: string
   /** Shown open regardless of the stored collapsed state (used while filtering). */
   forceOpen?: boolean
   /** Small button at the end of the header (shown on hover). */
@@ -317,6 +365,9 @@ function Section(props: {
         <Chevron open={isOpen} />
         {props.icon}
         <span>{props.title}</span>
+        {props.summary && !isOpen && (
+          <span className="ml-1 min-w-0 truncate text-[11px] font-normal normal-case tracking-normal text-muted">{props.summary}</span>
+        )}
         {props.action && (
           <button
             type="button"
