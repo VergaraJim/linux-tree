@@ -339,14 +339,18 @@ export class Repo {
     const fmt = ['%H', '%P', '%an', '%ae', '%at', '%cn', '%B'].join(FS)
     const head = await this.run(['show', '-s', `--format=${fmt}`, hash])
     const [h, parents, author, email, at, committer, body] = head.split(FS)
-    const names = await this.run([
-      'show',
-      '--format=',
-      '--name-status',
-      '-z',
-      '--diff-merges=first-parent',
-      hash
+    const [names, numstat] = await Promise.all([
+      this.run(['show', '--format=', '--name-status', '-z', '--diff-merges=first-parent', hash]),
+      this.run(['show', '--format=', '--numstat', '-z', '--diff-merges=first-parent', hash])
     ])
+    const files = parseNameStatus(names)
+    const counts = parseNumstat(numstat)
+    for (const f of files) {
+      const c = counts.get(f.path)
+      if (!c) continue
+      f.additions = c.additions
+      f.deletions = c.deletions
+    }
     return {
       hash: h,
       parents: parents ? parents.split(' ') : [],
@@ -355,7 +359,7 @@ export class Repo {
       date: +at,
       committer,
       body: body.trim(),
-      files: parseNameStatus(names)
+      files
     }
   }
 
@@ -689,4 +693,33 @@ function parseNameStatus(out: string): FileChange[] {
     }
   }
   return files
+}
+
+/** Parse `git show --numstat -z` output: `add\tdel\tpath\0`, or `add\tdel\t\0old\0new\0` for
+ *  renames/copies. `-` counts mean binary, so the counts stay undefined there. */
+function parseNumstat(out: string): Map<string, { additions?: number; deletions?: number }> {
+  const res = new Map<string, { additions?: number; deletions?: number }>()
+  const parts = out.split('\0')
+  for (let i = 0; i < parts.length; i++) {
+    const rec = parts[i]
+    if (!rec) continue
+    const t1 = rec.indexOf('\t')
+    const t2 = rec.indexOf('\t', t1 + 1)
+    if (t1 < 0 || t2 < 0) continue
+    const a = rec.slice(0, t1)
+    const d = rec.slice(t1 + 1, t2)
+    let path = rec.slice(t2 + 1)
+    if (!path) {
+      // Rename/copy: the record ends with an empty path; the old and new paths follow.
+      path = parts[i + 2] ?? ''
+      i += 2
+    }
+    if (!path) continue
+    if (a === '-' || d === '-') {
+      res.set(path, {})
+      continue
+    }
+    res.set(path, { additions: +a, deletions: +d })
+  }
+  return res
 }

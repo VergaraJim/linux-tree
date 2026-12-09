@@ -454,15 +454,21 @@ export function HistoryView({ repo, reloadKey, remotes, selectRef, onCommitMenu,
       <div className="splitter-h" onMouseDown={startDrag} />
 
       {/* Commit details */}
-      <div className="flex min-h-0 flex-none" style={{ height: detailsH }}>
-        <div className="flex w-[38%] min-w-72 flex-col overflow-hidden border-r border-separator">
-          {detail ? (
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-              <CommitMeta detail={detail} onSelect={selectHash} />
-              <div className="flex h-8 flex-none items-center px-3 text-[11px] font-semibold tracking-wide text-muted uppercase">
-                {detail.files.length} file{detail.files.length === 1 ? '' : 's'} changed
-              </div>
-              <div className="px-1.5 pb-2">
+      <div className="flex min-h-0 flex-none flex-col" style={{ height: detailsH }}>
+        {detail ? (
+          <>
+            <CommitHeader detail={detail} onSelect={selectHash} />
+            <div className="flex min-h-0 flex-1">
+              <div className="flex w-[34%] min-w-64 max-w-[420px] flex-col overflow-y-auto border-r border-separator px-1.5 py-2">
+                <div className="flex items-center gap-2 px-1.5 pb-1.5">
+                  <span className="text-[11px] font-semibold tracking-wide text-muted uppercase">
+                    {detail.files.length} file{detail.files.length === 1 ? '' : 's'} changed
+                  </span>
+                  <span className="ml-auto flex flex-none items-center gap-2">
+                    <span className="font-mono text-[11px] text-success">+{totalAdditions(detail.files)}</span>
+                    <span className="font-mono text-[11px] text-danger">−{totalDeletions(detail.files)}</span>
+                  </span>
+                </div>
                 {detail.files.map((f) => (
                   <div
                     key={f.path}
@@ -471,33 +477,42 @@ export function HistoryView({ repo, reloadKey, remotes, selectRef, onCommitMenu,
                     title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}
                   >
                     <StatusIcon status={f.status} />
-                    <FileName path={f.path} />
+                    <div className="min-w-0 flex-1">
+                      <FileName path={f.path} />
+                    </div>
+                    <FileCounts file={f} />
                   </div>
                 ))}
               </div>
+              <div className="flex min-w-0 flex-1 flex-col">
+                <div className="flex h-9 flex-none items-center gap-2 border-b border-separator px-3 text-[12.5px]">
+                  <span className="truncate font-mono">{selFile ? selFile.path : 'No file selected'}</span>
+                  {selFile && <FileCounts file={selFile} />}
+                </div>
+                <div className="min-h-0 flex-1 overflow-auto">
+                  {selFile && diffLoading ? (
+                    <div className="flex h-full min-h-32 items-center justify-center gap-3 p-6 text-sm text-muted">
+                      <Spinner />
+                      Loading diff…
+                    </div>
+                  ) : selFile && diffError ? (
+                    <ErrorState title="Couldn’t load this diff" message={diffError} onRetry={() => setDiffRetry((n) => n + 1)} />
+                  ) : (
+                    <DiffView diff={selFile ? diff : null} placeholder={detail ? 'Select a file' : ' '} />
+                  )}
+                </div>
+              </div>
             </div>
-          ) : selected && detailLoading ? (
-            <div className="flex h-full min-h-32 items-center justify-center p-6 text-sm text-muted">
-              <Spinner />
-            </div>
-          ) : selected && detailError ? (
-            <ErrorState title="Couldn’t load this commit" message={detailError} onRetry={() => setDetailRetry((n) => n + 1)} />
-          ) : (
-            <EmptyHint icon={<GitCommitHorizontal className="size-8 opacity-40" />}>Select a commit to see its details</EmptyHint>
-          )}
-        </div>
-        <div className="min-w-0 flex-1 overflow-auto">
-          {selFile && diffLoading ? (
-            <div className="flex h-full min-h-32 items-center justify-center gap-3 p-6 text-sm text-muted">
-              <Spinner />
-              Loading diff…
-            </div>
-          ) : selFile && diffError ? (
-            <ErrorState title="Couldn’t load this diff" message={diffError} onRetry={() => setDiffRetry((n) => n + 1)} />
-          ) : (
-            <DiffView diff={selFile ? diff : null} placeholder={detail ? 'Select a file' : ' '} />
-          )}
-        </div>
+          </>
+        ) : selected && detailLoading ? (
+          <div className="flex h-full min-h-32 items-center justify-center p-6 text-sm text-muted">
+            <Spinner />
+          </div>
+        ) : selected && detailError ? (
+          <ErrorState title="Couldn’t load this commit" message={detailError} onRetry={() => setDetailRetry((n) => n + 1)} />
+        ) : (
+          <EmptyHint icon={<GitCommitHorizontal className="size-8 opacity-40" />}>Select a commit to see its details</EmptyHint>
+        )}
       </div>
     </div>
   )
@@ -613,45 +628,80 @@ export function FileName({ path }: { path: string }) {
   )
 }
 
-function CommitMeta({ detail, onSelect }: { detail: CommitDetail; onSelect: (hash: string) => void }) {
+// ---------- commit details ----------
+
+function totalAdditions(files: FileChange[]): number {
+  return files.reduce((n, f) => n + (f.additions ?? 0), 0)
+}
+
+function totalDeletions(files: FileChange[]): number {
+  return files.reduce((n, f) => n + (f.deletions ?? 0), 0)
+}
+
+/** +a / −d of one file; nothing at all for binary files. */
+function FileCounts({ file }: { file: FileChange }) {
+  if (file.additions === undefined || file.deletions === undefined) return null
+  return (
+    <span className="flex flex-none items-center gap-2">
+      <span className="font-mono text-[11px] text-success">+{file.additions}</span>
+      <span className={`font-mono text-[11px] ${file.deletions ? 'text-danger' : 'text-muted'}`}>−{file.deletions}</span>
+    </span>
+  )
+}
+
+/** Header strip of the details pane: message and body on the left, author and parents on the right. */
+function CommitHeader({ detail, onSelect }: { detail: CommitDetail; onSelect: (hash: string) => void }) {
+  const [expanded, setExpanded] = useState(false)
   const [subject, ...rest] = detail.body.split('\n')
   const body = rest.join('\n').trim()
+  const long = body.split('\n').length > 3
   return (
-    <div className="selectable-text flex flex-none flex-col gap-3 border-b border-separator p-4">
-      <div>
+    <div className="selectable-text flex flex-wrap gap-x-6 gap-y-3 border-b border-separator px-4 pt-2.5 pb-3.5">
+      <div className="min-w-0 flex-[1_1_360px]">
         <div className="text-[15px] leading-snug font-semibold">{subject}</div>
-        {body && <div className="mt-1.5 text-[13px] leading-relaxed whitespace-pre-wrap text-muted">{body}</div>}
-      </div>
-      <div className="flex items-center gap-2.5">
-        <Avatar name={detail.author} email={detail.email} size={28} />
-        <div className="min-w-0 leading-tight">
-          <div className="truncate font-medium">{detail.author}</div>
-          <div className="truncate text-xs text-muted">
-            {detail.email} · {formatDate(detail.date)}
-          </div>
-        </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-        <Tooltip delay={400}>
-          <Button size="sm" variant="secondary" className="h-6 gap-1.5 px-2 font-mono text-xs" onPress={() => window.api.copy(detail.hash)}>
-            {detail.hash.slice(0, 10)}
-            <Copy className="size-3" />
-          </Button>
-          <Tooltip.Content>Copy full SHA</Tooltip.Content>
-        </Tooltip>
-        {detail.parents.length > 0 && (
+        {body && (
           <>
-            <span className="ml-1 flex items-center gap-1 text-muted">
-              {detail.parents.length > 1 ? <GitMerge className="size-3.5" /> : null}
-              {detail.parents.length > 1 ? 'Parents' : 'Parent'}
-            </span>
-            {detail.parents.map((p) => (
-              <Button key={p} size="sm" variant="ghost" className="h-6 px-1.5 font-mono text-xs text-accent" onPress={() => onSelect(p)}>
-                {p.slice(0, 7)}
-              </Button>
-            ))}
+            <div className={`mt-1.5 text-[12.5px] leading-relaxed whitespace-pre-wrap text-muted ${long && !expanded ? 'line-clamp-3' : ''}`}>
+              {body}
+            </div>
+            {long && (
+              <button type="button" className="mt-1 text-xs text-accent" onClick={() => setExpanded((v) => !v)}>
+                {expanded ? 'Show less' : 'Show more'}
+              </button>
+            )}
           </>
         )}
+      </div>
+      <div className="flex flex-none flex-col items-start gap-2 text-[12.5px]">
+        <div className="flex items-center gap-2">
+          <Avatar name={detail.author} email={detail.email} size={24} />
+          <span className="font-semibold">{detail.author}</span>
+          <span className="text-muted" title={formatDate(detail.date)}>
+            {timeAgo(detail.date * 1000)}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Tooltip delay={400}>
+            <Button size="sm" variant="secondary" className="h-6 gap-1.5 px-2 font-mono text-xs" onPress={() => window.api.copy(detail.hash)}>
+              {detail.hash.slice(0, 7)}
+              <Copy className="size-3" />
+            </Button>
+            <Tooltip.Content>Copy full SHA</Tooltip.Content>
+          </Tooltip>
+          {detail.parents.length > 0 && (
+            <>
+              <span className="ml-1 flex items-center gap-1 text-muted">
+                <GitMerge className="size-3.5" />
+                {detail.parents.length > 1 ? 'Parents' : 'Parent'}
+              </span>
+              {detail.parents.map((p) => (
+                <Button key={p} size="sm" variant="ghost" className="h-6 px-1.5 font-mono text-xs text-accent" onPress={() => onSelect(p)}>
+                  {p.slice(0, 7)}
+                </Button>
+              ))}
+            </>
+          )}
+        </div>
       </div>
     </div>
   )
