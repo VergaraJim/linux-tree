@@ -1,12 +1,12 @@
 import { Button, Label, ListBox, SearchField, Select, Spinner, Tooltip } from '@heroui/react'
-import { Copy, GitCommitHorizontal, GitMerge, Tag } from 'lucide-react'
+import { Cloud, Copy, GitCommitHorizontal, GitMerge, Tag } from 'lucide-react'
 import { memo, useEffect, useMemo, useRef, useState, type JSX, type MouseEvent } from 'react'
 import type { Repo } from '../lib/git'
 import { readFlowConfig, type FlowConfig } from '../lib/gitflow'
 import type { Commit, CommitDetail, FileChange } from '../lib/types'
 import { assignBranches, layoutGraph, laneX, LANE_W, ROW_H, type BranchInfo, type GraphRow } from '../lib/graph'
 import { DiffView, EmptyHint } from './DiffView'
-import { Avatar, errorMessage, ErrorState, formatDate, StatusIcon } from './ui'
+import { Avatar, errorMessage, ErrorState, formatDate, StatusIcon, timeAgo } from './ui'
 
 const PAGE = 400
 // Filters, column headers, the minimum list and the splitter.
@@ -390,10 +390,8 @@ export function HistoryView({ repo, reloadKey, remotes, selectRef, onCommitMenu,
           Graph
         </div>
         <div className="min-w-40 flex-1 px-2">Description</div>
-        <div className="w-36 flex-none px-2 @max-3xl:w-32">Date</div>
-        <div className="w-44 flex-none px-2 @max-3xl:w-9 @max-3xl:px-1">
-          <span className="@max-3xl:hidden">Author</span>
-        </div>
+        <div className="w-28 flex-none px-2">Date</div>
+        <div className="w-10 flex-none px-2">Who</div>
         <div className="w-20 flex-none px-2 @max-2xl:hidden">Commit</div>
       </div>
 
@@ -431,18 +429,15 @@ export function HistoryView({ repo, reloadKey, remotes, selectRef, onCommitMenu,
                       )}
                     </div>
                     <div className="flex min-w-40 flex-1 items-center gap-1.5 px-2">
-                      {c.refs.map((r) => (
-                        <span key={r.kind + r.name} className={`ref-pill ref-${r.kind}`}>
-                          {r.kind === 'tag' && <Tag className="size-3" />}
-                          {r.name}
-                        </span>
-                      ))}
-                      <span className={`truncate ${isHead ? 'font-medium' : ''} ${c.parents.length > 1 && !isHead ? 'text-muted' : ''}`}>{c.subject}</span>
+                      <RefPills commit={c} branches={branches} />
+                      {c.parents.length > 1 && <GitMerge className="size-3.5 flex-none text-muted" />}
+                      <span className={`truncate ${isHead ? 'font-medium' : ''}`}>{c.subject}</span>
                     </div>
-                    <div className="w-36 flex-none px-2 text-xs text-muted tabular-nums @max-3xl:w-32">{formatDate(c.date)}</div>
-                    <div className="flex w-44 flex-none items-center gap-2 px-2 @max-3xl:w-9 @max-3xl:gap-0 @max-3xl:px-1" title={`${c.author} <${c.email}>`}>
-                      <Avatar name={c.author} email={c.email} size={18} />
-                      <span className="truncate text-[13px] @max-3xl:hidden">{c.author}</span>
+                    <div className="w-28 flex-none px-2 text-xs text-muted tabular-nums" title={formatDate(c.date)}>
+                      {Date.now() / 1000 - c.date < 30 * 86400 ? timeAgo(c.date * 1000) : formatDate(c.date).slice(0, 10)}
+                    </div>
+                    <div className="w-10 flex-none px-2" title={`${c.author} <${c.email}>`}>
+                      <Avatar name={c.author} email={c.email} size={20} />
                     </div>
                     <div className="w-20 flex-none px-2 font-mono text-xs text-muted @max-2xl:hidden">{c.hash.slice(0, 7)}</div>
                   </div>
@@ -505,6 +500,106 @@ export function HistoryView({ repo, reloadKey, remotes, selectRef, onCommitMenu,
         </div>
       </div>
     </div>
+  )
+}
+
+// Branch name -> BranchInfo, memoised per branches map so a row does not scan it.
+const nameIndexCache = new WeakMap<Map<string, BranchInfo>, Map<string, BranchInfo>>()
+
+function branchByName(branches: Map<string, BranchInfo>): Map<string, BranchInfo> {
+  let idx = nameIndexCache.get(branches)
+  if (idx) return idx
+  idx = new Map()
+  for (const b of branches.values()) {
+    const seen = idx.get(b.name)
+    // A local branch is keyed by its own name, so it wins over a remote of the same name.
+    if (!seen || (seen.key !== seen.name && b.key === b.name)) idx.set(b.name, b)
+  }
+  nameIndexCache.set(branches, idx)
+  return idx
+}
+
+interface Pill {
+  name: string
+  head: boolean
+  merged: string[] // remote refs also pointing at this branch
+}
+
+/** Ref labels of one commit: local branches coloured like their graph lane, remotes and tags neutral. */
+function RefPills({ commit, branches }: { commit: Commit; branches: Map<string, BranchInfo> }) {
+  const byName = branchByName(branches)
+  const own = branches.get(commit.hash)?.color ?? 'var(--muted)'
+  const localRefs = commit.refs.filter((r) => r.kind === 'local')
+  const headRef = commit.refs.find((r) => r.kind === 'head')
+  // The log labels the checked-out commit as "HEAD"; its branch is the local ref next to it.
+  const headName = headRef ? (localRefs[0]?.name ?? 'HEAD') : null
+
+  const pills: Pill[] = []
+  if (headName) pills.push({ name: headName, head: true, merged: [] })
+  for (const r of localRefs) {
+    if (r.name === headName) continue // already shown as the HEAD pill
+    pills.push({ name: r.name, head: false, merged: [] })
+  }
+
+  const extraRemotes: string[] = []
+  for (const r of commit.refs) {
+    if (r.kind !== 'remote') continue
+    const i = r.name.indexOf('/')
+    const local = i >= 0 ? r.name.slice(i + 1) : r.name
+    const pill = pills.find((p) => p.name === local)
+    if (pill) pill.merged.push(r.name)
+    else extraRemotes.push(r.name)
+  }
+
+  return (
+    <>
+      {pills.map((p) => {
+        const color = byName.get(p.name)?.color ?? own
+        return p.head ? (
+          <span
+            key={`head:${p.name}`}
+            className="ref-pill font-semibold"
+            title="HEAD"
+            style={{ background: color, color: 'var(--background)' }}
+          >
+            <span className="size-1.5 flex-none rounded-full border-[1.5px] border-current" />
+            {p.name}
+            {p.merged.map((r) => (
+              <span key={r} className="inline-flex" title={`Also on ${r}`}>
+                <Cloud className="size-3" />
+              </span>
+            ))}
+          </span>
+        ) : (
+          <span
+            key={`local:${p.name}`}
+            className="ref-pill"
+            style={{ background: `color-mix(in oklab, ${color} 16%, transparent)`, color }}
+          >
+            {p.name}
+            {p.merged.map((r) => (
+              <span key={r} className="inline-flex" title={`Also on ${r}`}>
+                <Cloud className="size-3" />
+              </span>
+            ))}
+          </span>
+        )
+      })}
+      {extraRemotes.map((r) => (
+        <span key={`remote:${r}`} className="ref-pill bg-default text-muted">
+          <Cloud className="size-3" />
+          {r}
+        </span>
+      ))}
+      {commit.refs
+        .filter((r) => r.kind === 'tag')
+        .map((r) => (
+          <span key={`tag:${r.name}`} className="ref-pill border border-separator bg-transparent text-foreground/80">
+            <Tag className="size-3" />
+            {r.name}
+          </span>
+        ))}
+    </>
   )
 }
 
