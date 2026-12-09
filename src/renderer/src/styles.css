@@ -34,6 +34,17 @@
   --row-selected: color-mix(in oklab, var(--accent) 14%, transparent);
   --row-head: color-mix(in oklab, var(--accent) 6%, transparent);
   --graph-bg: var(--surface);
+  /* Commit-graph lane colours by branch role, plus a stable fallback palette. */
+  --lane-develop: #15803d;
+  --lane-main: #c2410c;
+  --lane-release: #1d4ed8;
+  --lane-hotfix: #b91c1c;
+  --lane-1: #a21caf;
+  --lane-2: #0e7490;
+  --lane-3: #a16207;
+  --lane-4: #6d28d9;
+  --lane-5: #be185d;
+  --lane-6: #4d7c0f;
 }
 
 .dark,
@@ -56,6 +67,17 @@
   --row-selected: color-mix(in oklab, var(--accent) 22%, transparent);
   --row-head: color-mix(in oklab, var(--accent) 10%, transparent);
   --graph-bg: var(--surface);
+  /* Commit-graph lane colours by branch role, plus a stable fallback palette. */
+  --lane-develop: #3ecf7f;
+  --lane-main: #ff9f1c;
+  --lane-release: #4fa3ff;
+  --lane-hotfix: #e5605a;
+  --lane-1: #d36ad6;
+  --lane-2: #3cc6c6;
+  --lane-3: #c8c84a;
+  --lane-4: #9a8cff;
+  --lane-5: #f472b6;
+  --lane-6: #a3e635;
 }
 
 html,

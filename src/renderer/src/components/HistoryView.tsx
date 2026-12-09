@@ -2,8 +2,9 @@ import { Button, Label, ListBox, SearchField, Select, Spinner, Tooltip } from '@
 import { Copy, GitCommitHorizontal, GitMerge, Tag } from 'lucide-react'
 import { memo, useEffect, useMemo, useRef, useState, type JSX, type MouseEvent } from 'react'
 import type { Repo } from '../lib/git'
+import { readFlowConfig, type FlowConfig } from '../lib/gitflow'
 import type { Commit, CommitDetail, FileChange } from '../lib/types'
-import { layoutGraph, laneColor, laneX, LANE_W, ROW_H, type GraphRow } from '../lib/graph'
+import { assignBranches, layoutGraph, laneX, LANE_W, ROW_H, type BranchInfo, type GraphRow } from '../lib/graph'
 import { DiffView, EmptyHint } from './DiffView'
 import { Avatar, errorMessage, ErrorState, formatDate, StatusIcon } from './ui'
 
@@ -48,6 +49,7 @@ export function HistoryView({ repo, reloadKey, remotes, selectRef, onCommitMenu,
   const [diffError, setDiffError] = useState<string | null>(null)
   const [diffRetry, setDiffRetry] = useState(0)
   const [scrollTop, setScrollTop] = useState(0)
+  const [flow, setFlow] = useState<FlowConfig | null>(null)
   const [viewH, setViewH] = useState(600)
   const [bottomH, setBottomH] = useState(340)
   const [rootH, setRootH] = useState(600)
@@ -94,6 +96,22 @@ export function HistoryView({ repo, reloadKey, remotes, selectRef, onCommitMenu,
     }
   }, [repo, reloadKey, limit, allBranches, remotes.join(','), logRetry])
 
+  // Load the git-flow config once per repo/reload; a missing config just means defaults.
+  useEffect(() => {
+    let cancelled = false
+    setFlow(null)
+    readFlowConfig(repo)
+      .then((f) => {
+        if (!cancelled) setFlow(f)
+      })
+      .catch(() => {
+        if (!cancelled) setFlow(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [repo, reloadKey])
+
   // Debounce the search box; clearing it takes effect immediately.
   useEffect(() => {
     const q = search.trim()
@@ -139,6 +157,8 @@ export function HistoryView({ repo, reloadKey, remotes, selectRef, onCommitMenu,
   }, [results])
 
   const graph = useMemo(() => layoutGraph(commits), [commits])
+  const headName = useMemo(() => (commits.find((c) => c.refs.some((r) => r.kind === 'head'))?.refs.find((r) => r.kind === 'local')?.name ?? null), [commits])
+  const branches = useMemo(() => assignBranches(commits, flow, headName), [commits, flow, headName])
   const filtered = query ? results : null
   const list = filtered ?? commits
   const graphW = filtered ? 0 : Math.min(graph.maxLanes * LANE_W + 12, 280)
@@ -407,7 +427,7 @@ export function HistoryView({ repo, reloadKey, remotes, selectRef, onCommitMenu,
                   >
                     <div className="flex-none" style={{ width: graphCol }}>
                       {!filtered && (
-                        <GraphCell commit={c} row={graph.rows[gi]} width={graphCol} fadeOut={!filtered && commits.length >= limit && i === list.length - 1} />
+                        <GraphCell commit={c} row={graph.rows[gi]} width={graphCol} branches={branches} fadeOut={!filtered && commits.length >= limit && i === list.length - 1} />
                       )}
                     </div>
                     <div className="flex min-w-40 flex-1 items-center gap-1.5 px-2">
@@ -542,9 +562,28 @@ function CommitMeta({ detail, onSelect }: { detail: CommitDetail; onSelect: (has
   )
 }
 
-const GraphCell = memo(function GraphCell({ commit: c, row, width, fadeOut }: { commit: Commit; row: GraphRow; width: number; fadeOut?: boolean }) {
+const GraphCell = memo(function GraphCell({
+  commit: c,
+  row,
+  width,
+  branches,
+  fadeOut
+}: {
+  commit: Commit
+  row: GraphRow
+  width: number
+  branches: Map<string, BranchInfo>
+  fadeOut?: boolean
+}) {
   const mid = ROW_H / 2
   const els: JSX.Element[] = []
+  // Colour follows the branch: a first-parent edge belongs to the child's
+  // branch, any other edge to the branch being merged in (the target).
+  const edgeColor = (edge: { child: string; k: number; target: string }): string => {
+    const child = branches.get(edge.child)?.color
+    const target = branches.get(edge.target)?.color
+    return (edge.k === 0 ? child : target) ?? child ?? 'var(--muted)'
+  }
   const seg = (key: string, x1: number, y1: number, x2: number, y2: number, color: string) => {
     if (x1 === x2) {
       els.push(<line key={key} x1={x1} y1={y1} x2={x2} y2={y2} stroke={color} strokeWidth={2} />)
@@ -557,14 +596,14 @@ const GraphCell = memo(function GraphCell({ commit: c, row, width, fadeOut }: { 
   // node, every other edge carries straight on down its own column.
   row.before.forEach((lane, i) => {
     if (!lane) return
-    if (lane.target === c.hash) seg(`in${i}`, laneX(i), 0, laneX(row.col), mid, laneColor(i))
-    else seg(`pass${i}`, laneX(i), 0, laneX(i), ROW_H, laneColor(i))
+    if (lane.target === c.hash) seg(`in${i}`, laneX(i), 0, laneX(row.col), mid, edgeColor(lane))
+    else seg(`pass${i}`, laneX(i), 0, laneX(i), ROW_H, edgeColor(lane))
   })
   // Edges that start at this node, each still in its own column all the way down.
   for (const out of row.outs) {
-    seg(`out${out.k}`, laneX(row.col), mid, laneX(out.slot), ROW_H, laneColor(out.k === 0 ? row.col : out.slot))
+    seg(`out${out.k}`, laneX(row.col), mid, laneX(out.slot), ROW_H, edgeColor({ child: c.hash, k: out.k, target: c.parents[out.k] }))
   }
-  const color = laneColor(row.col)
+  const color = branches.get(c.hash)?.color ?? 'var(--muted)'
   const x = laneX(row.col)
   const isHead = c.refs.some((r) => r.kind === 'head')
   return (
