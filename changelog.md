@@ -1,3 +1,7 @@
+# 1.0.8
+
+- Changed the app icon
+
 # 1.0.7
 
 - Projects page: tiles for every repository with current branch, ahead/behind origin, uncommitted changes, last commit and last fetch
