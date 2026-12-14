@@ -12,20 +12,20 @@ import {
   Copy,
   ExternalLink,
   EyeOff,
+  FileDiff,
   Flag,
   FolderOpen,
   GitBranch,
   GitBranchPlus,
-  GitCommitHorizontal,
   GitMerge,
   GitPullRequestArrow,
+  History,
   ListOrdered,
   Minus,
   Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
-  RotateCw,
   Settings2,
   Tag,
   Trash2,
@@ -43,6 +43,7 @@ import { useDialog } from './Dialog'
 import { HistoryView } from './HistoryView'
 import { PushDialog } from './PushDialog'
 import { RebaseDialog } from './RebaseDialog'
+import { RefreshButton } from './RefreshButton'
 import { RemoteDialog, type RemoteDialogResult } from './RemoteDialog'
 import { Sidebar, type View } from './Sidebar'
 import { StatusView } from './StatusView'
@@ -237,6 +238,7 @@ export function RepoWorkspace({ path, active, onStateChange }: Props) {
   const localBranches = state?.branches.filter((b) => !b.remote) ?? []
   const currentBranch = localBranches.find((b) => b.current)
   const dirty = state ? state.status.staged.length + state.status.unstaged.length + state.status.conflicted.length > 0 : false
+  const changeCount = state ? state.status.staged.length + state.status.unstaged.length + state.status.conflicted.length : 0
 
   // ---------- actions ----------
 
@@ -935,9 +937,34 @@ export function RepoWorkspace({ path, active, onStateChange }: Props) {
     <div className="flex h-full min-h-0 flex-col">
       {/* Toolbar */}
       <header className="flex h-14 flex-none items-center gap-1 px-2">
-        <ToolbarButton icon={<GitCommitHorizontal className="size-[18px]" />} label="Commit" tooltip="Review and commit changes" onPress={() => setView('status')} />
+        <div role="tablist" aria-label="View" className="mr-1 flex h-9 items-center gap-0.5 rounded-lg bg-default p-0.5">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'status'}
+            className={`flex h-8 items-center gap-1.5 rounded-md px-3 text-[13px] font-medium ${view === 'status' ? 'bg-surface text-foreground shadow-surface' : 'text-muted hover:text-foreground'}`}
+            onClick={() => setView('status')}
+          >
+            <FileDiff className="size-4" />
+            Changes
+            {changeCount > 0 && (
+              <span className="rounded-full bg-accent px-1.5 text-[11px] leading-[18px] font-semibold text-accent-foreground">{changeCount}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'history'}
+            className={`flex h-8 items-center gap-1.5 rounded-md px-3 text-[13px] font-medium ${view === 'history' ? 'bg-surface text-foreground shadow-surface' : 'text-muted hover:text-foreground'}`}
+            onClick={() => setView('history')}
+          >
+            <History className="size-4" />
+            History
+          </button>
+        </div>
+        <div className="mx-1.5 h-6 w-px bg-separator" />
         <ToolbarButton
-          icon={<ArrowDownToLine className="size-[18px]" />}
+          icon={<ArrowDownToLine className="size-4" />}
           label="Pull"
           tooltip={
             !remotes.length
@@ -950,7 +977,7 @@ export function RepoWorkspace({ path, active, onStateChange }: Props) {
           onPress={doPull}
         />
         <ToolbarButton
-          icon={<ArrowUpFromLine className="size-[18px]" />}
+          icon={<ArrowUpFromLine className="size-4" />}
           label="Push"
           tooltip={!remotes.length ? 'No remote yet — click to add one' : currentBranch?.ahead ? `Push ${currentBranch.ahead} commit(s)` : 'Push to remote'}
           badge={currentBranch?.ahead}
@@ -961,20 +988,21 @@ export function RepoWorkspace({ path, active, onStateChange }: Props) {
           }}
         />
         <ToolbarButton
-          icon={<RefreshCw className="size-[18px]" />}
+          icon={<RefreshCw className="size-4" />}
           label="Fetch"
           tooltip={remotes.length ? 'Fetch all remotes' : 'No remote yet — click to add one'}
           onPress={() => (remotes.length ? run('Fetching…', () => repo.fetch(), 'Fetch complete') : addRemote())}
         />
-        <div className="mx-1.5 h-7 w-px bg-separator" />
-        <ToolbarButton icon={<GitBranchPlus className="size-[18px]" />} label="Branch" tooltip="Create a branch" onPress={() => newBranch(null)} />
-        <ToolbarButton icon={<GitMerge className="size-[18px]" />} label="Merge" tooltip="Merge a branch into the current one" onPress={() => mergeDialog()} />
-        <ToolbarButton icon={<Archive className="size-[18px]" />} label="Stash" tooltip="Stash local changes" onPress={stashDialog} />
+        <div className="mx-1.5 h-6 w-px bg-separator" />
+        <ToolbarButton icon={<GitBranchPlus className="size-4" />} label="Branch" tooltip="Create a branch" onPress={() => newBranch(null)} />
+        <ToolbarButton icon={<GitMerge className="size-4" />} label="Merge" tooltip="Merge a branch into the current one" onPress={() => mergeDialog()} />
+        <ToolbarButton icon={<Archive className="size-4" />} label="Stash" tooltip="Stash local changes" onPress={stashDialog} />
         <Dropdown>
           <ToolbarButton
-            icon={<Workflow className="size-[18px]" />}
+            icon={<Workflow className="size-4" />}
             label={flowCur ? `Finish ${flowCur.type}` : 'Git-flow'}
             highlight={!!flowCur}
+            menu
           />
           <Dropdown.Popover placement="bottom start" className="min-w-60">
             <MenuBody items={flowItems} label="Git-flow" />
@@ -993,9 +1021,7 @@ export function RepoWorkspace({ path, active, onStateChange }: Props) {
         <IconButton label="Open folder" onPress={() => window.api.openPath(repo.path)}>
           <FolderOpen className="size-[18px]" />
         </IconButton>
-        <IconButton label="Refresh (F5)" onPress={refresh}>
-          <RotateCw className="size-[18px]" />
-        </IconButton>
+        <RefreshButton onPress={refresh} ms={AUTO_REFRESH_MS} paused={!active || !!busy} resetKey={reloadKey} onTick={poll} />
       </header>
 
       {/* Body */}
@@ -1003,8 +1029,6 @@ export function RepoWorkspace({ path, active, onStateChange }: Props) {
         <Sidebar
           repoPath={path}
           state={state}
-          view={view}
-          onView={setView}
           onBranchOpen={checkoutBranch}
           onBranchMenu={branchMenu}
           onRefSelect={(ref) => {
@@ -1016,11 +1040,12 @@ export function RepoWorkspace({ path, active, onStateChange }: Props) {
           onStashMenu={stashMenu}
           onRemoteMenu={remoteMenu}
           onAddRemote={() => addRemote()}
+          flow={flow}
+          onFlowStart={() => flowStart('feature')}
           onNewTag={() => {
             if (!state?.headHash) return onError('Create a commit before tagging.')
             tagDialog('HEAD', head ?? state.headHash.slice(0, 7))
           }}
-          autoRefresh={{ ms: AUTO_REFRESH_MS, paused: !active || !!busy, resetKey: reloadKey, onTick: poll }}
         />
         <main className="min-w-0 flex-1 overflow-hidden rounded-xl border border-separator bg-surface shadow-surface">
           {state && view === 'history' && (
@@ -1032,8 +1057,12 @@ export function RepoWorkspace({ path, active, onStateChange }: Props) {
               status={state.status}
               reloadKey={reloadKey}
               operation={state.operation}
+              branch={head}
+              ahead={currentBranch?.ahead ?? 0}
               run={run}
               onCommit={doCommit}
+              onPush={doPush}
+              onShowHistory={() => setView('history')}
               onFileMenu={fileMenu}
               onError={onError}
             />

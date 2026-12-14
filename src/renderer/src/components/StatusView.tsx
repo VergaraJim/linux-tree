@@ -1,5 +1,5 @@
 import { Button, Checkbox, TextArea } from '@heroui/react'
-import { AlertTriangle, Check, CheckCheck, FileDiff, Minus, Plus, Trash2, Undo2 } from 'lucide-react'
+import { AlertTriangle, ArrowUpFromLine, Check, CheckCheck, CircleCheck, FileDiff, GitBranch, Minus, Plus, Trash2, Undo2 } from 'lucide-react'
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import type { Repo } from '../lib/git'
 import type { FileChange, WorkingStatus } from '../lib/types'
@@ -14,8 +14,12 @@ interface Props {
   status: WorkingStatus
   reloadKey: number
   operation: string | null
+  branch: string | null
+  ahead: number
   run: (label: string, fn: () => Promise<unknown>) => Promise<boolean>
   onCommit: (message: string, amend: boolean, push: boolean) => Promise<boolean>
+  onPush: () => void
+  onShowHistory: () => void
   onFileMenu: (e: MouseEvent, files: FileChange[], staged: boolean) => void
   onError: (e: unknown) => void
 }
@@ -24,7 +28,20 @@ type Row = { path: string; staged: boolean }
 
 const draftKey = (path: string) => `commitDraft:${path}`
 
-export function StatusView({ repo, status, reloadKey, operation, run, onCommit, onFileMenu, onError }: Props) {
+export function StatusView({
+  repo,
+  status,
+  reloadKey,
+  operation,
+  branch,
+  ahead,
+  run,
+  onCommit,
+  onPush,
+  onShowHistory,
+  onFileMenu,
+  onError
+}: Props) {
   const dialog = useDialog()
   const [selected, setSelected] = useState<Row[]>([])
   const anchor = useRef<Row | null>(null)
@@ -189,6 +206,8 @@ export function StatusView({ repo, status, reloadKey, operation, run, onCommit, 
 
   const canCommit = !!message.trim() && (status.staged.length > 0 || amend) && status.conflicted.length === 0
   const subjectLen = message.split('\n')[0].length
+  const branchLabel = branch ?? 'detached HEAD'
+  const clean = !status.staged.length && !status.unstaged.length && !status.conflicted.length && !operation
 
   const selectRow = (e: MouseEvent, f: FileChange, staged: boolean, files: FileChange[]) => {
     const row: Row = { path: f.path, staged }
@@ -284,6 +303,20 @@ export function StatusView({ repo, status, reloadKey, operation, run, onCommit, 
     </div>
   )
 
+  const stagedCount = status.staged.length
+  const commitLabel = amend ? (
+    <>
+      Amend last commit{pushAfter ? ' & push' : ''}
+    </>
+  ) : stagedCount > 0 ? (
+    <>
+      Commit {stagedCount} file{stagedCount === 1 ? '' : 's'} to <span className="max-w-40 truncate">{branchLabel}</span>
+      {pushAfter ? ' & push' : ''}
+    </>
+  ) : (
+    'Nothing staged'
+  )
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       {operation && (
@@ -298,7 +331,7 @@ export function StatusView({ repo, status, reloadKey, operation, run, onCommit, 
         </div>
       )}
       <div className="flex min-h-0 flex-1">
-        <div className="flex w-[36%] min-w-72 flex-col border-r border-separator">
+        <div className="flex w-[36%] max-w-[460px] min-w-72 flex-col border-r border-separator">
           {listPanel({
             title: 'Staged',
             count: status.staged.length,
@@ -367,6 +400,77 @@ export function StatusView({ repo, status, reloadKey, operation, run, onCommit, 
               </>
             )
           })}
+
+          {/* Commit composer, pinned under the file lists */}
+          <div className="flex flex-none flex-col gap-2 border-t border-separator bg-background-secondary/40 p-3">
+            <div className="flex items-center gap-1.5 text-xs text-muted">
+              <span>Committing to</span>
+              <span className="inline-flex max-w-full items-center gap-1 truncate rounded-md bg-default px-1.5 py-0.5 font-medium text-foreground">
+                <GitBranch className="size-3 flex-none" />
+                <span className="truncate">{branchLabel}</span>
+              </span>
+            </div>
+            <div className="relative">
+              <TextArea
+                aria-label="Commit message"
+                variant="secondary"
+                fullWidth
+                placeholder="Summary of your changes  —  Ctrl+Enter to commit"
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault()
+                    doCommit()
+                  }
+                }}
+                className="min-h-24 resize-y text-[13px]"
+                spellCheck
+              />
+              {subjectLen > 0 && (
+                <span
+                  className={`pointer-events-none absolute top-2 right-3 text-[11px] tabular-nums ${subjectLen > 72 ? 'text-danger' : subjectLen > 50 ? 'text-warning' : 'text-muted'}`}
+                  title="Summary line length (aim for 50, max 72)"
+                >
+                  {subjectLen}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              <Checkbox variant="secondary" className="group" isSelected={amend} onChange={(v: boolean) => setAmend(v)}>
+                <Checkbox.Content>
+                  <Checkbox.Control className="border border-border-tertiary group-data-[selected=true]:border-transparent">
+                    <Checkbox.Indicator />
+                  </Checkbox.Control>
+                  <span className="text-[13px]">Amend last commit</span>
+                </Checkbox.Content>
+              </Checkbox>
+              <Checkbox
+                variant="secondary"
+                className="group"
+                isSelected={pushAfter}
+                onChange={(v: boolean) => {
+                  setPushAfter(v)
+                  try {
+                    localStorage.setItem('pushAfter', v ? '1' : '0')
+                  } catch {
+                    /* ignore */
+                  }
+                }}
+              >
+                <Checkbox.Content>
+                  <Checkbox.Control className="border border-border-tertiary group-data-[selected=true]:border-transparent">
+                    <Checkbox.Indicator />
+                  </Checkbox.Control>
+                  <span className="text-[13px]">Push after commit</span>
+                </Checkbox.Content>
+              </Checkbox>
+            </div>
+            <Button variant="primary" size="sm" isDisabled={!canCommit} onPress={doCommit} className="w-full justify-center gap-1.5">
+              <Check className="size-4 flex-none" />
+              <span className="min-w-0 truncate">{commitLabel}</span>
+            </Button>
+          </div>
         </div>
         <div className="flex min-w-0 flex-1 flex-col">
           {selFile && primary ? (
@@ -393,78 +497,30 @@ export function StatusView({ repo, status, reloadKey, operation, run, onCommit, 
           <div className="min-h-0 flex-1 overflow-auto">
             {selFile ? (
               <DiffView diff={diff} mode={selFile.status !== 'U' ? (primary?.staged ? 'staged' : 'unstaged') : undefined} onApply={applyPartial} />
+            ) : clean ? (
+              <div className="flex h-full min-h-32 flex-col items-center justify-center gap-2 p-6 text-center">
+                <CircleCheck className="size-10 text-success" strokeWidth={1.5} />
+                <div className="text-[15px] font-semibold">Working tree clean</div>
+                <div className="text-[13px] text-muted">Nothing to commit on {branchLabel}.</div>
+                {ahead > 0 ? (
+                  <>
+                    <div className="text-[13px] text-muted">
+                      {branchLabel} is {ahead} commit{ahead === 1 ? '' : 's'} ahead of its upstream.
+                    </div>
+                    <Button size="sm" variant="primary" className="mt-1 gap-1.5" onPress={onPush}>
+                      <ArrowUpFromLine className="size-3.5" /> Push {ahead} commit{ahead === 1 ? '' : 's'}
+                    </Button>
+                  </>
+                ) : (
+                  <Button size="sm" variant="secondary" className="mt-1" onPress={onShowHistory}>
+                    View history
+                  </Button>
+                )}
+              </div>
             ) : (
               <EmptyHint icon={<FileDiff className="size-8 opacity-40" strokeWidth={1.5} />}>Select a file to review its changes</EmptyHint>
             )}
           </div>
-        </div>
-      </div>
-
-      {/* Commit composer */}
-      <div className="flex-none border-t border-separator bg-background-secondary/40 p-3">
-        <div className="relative">
-          <TextArea
-            aria-label="Commit message"
-            variant="secondary"
-            fullWidth
-            placeholder="Summary of your changes  —  Ctrl+Enter to commit"
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                e.preventDefault()
-                doCommit()
-              }
-            }}
-            className="min-h-20 resize-y text-[13px]"
-            spellCheck
-          />
-          {subjectLen > 0 && (
-            <span
-              className={`pointer-events-none absolute top-2 right-3 text-[11px] tabular-nums ${subjectLen > 72 ? 'text-danger' : subjectLen > 50 ? 'text-warning' : 'text-muted'}`}
-              title="Summary line length (aim for 50, max 72)"
-            >
-              {subjectLen}
-            </span>
-          )}
-        </div>
-        <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-2">
-          <Checkbox variant="secondary" className="group" isSelected={amend} onChange={(v: boolean) => setAmend(v)}>
-            <Checkbox.Content>
-              <Checkbox.Control className="border border-border-tertiary group-data-[selected=true]:border-transparent">
-                <Checkbox.Indicator />
-              </Checkbox.Control>
-              <span className="text-[13px]">Amend last commit</span>
-            </Checkbox.Content>
-          </Checkbox>
-          <Checkbox
-            variant="secondary"
-            className="group"
-            isSelected={pushAfter}
-            onChange={(v: boolean) => {
-              setPushAfter(v)
-              try {
-                localStorage.setItem('pushAfter', v ? '1' : '0')
-              } catch {
-                /* ignore */
-              }
-            }}
-          >
-            <Checkbox.Content>
-              <Checkbox.Control className="border border-border-tertiary group-data-[selected=true]:border-transparent">
-                <Checkbox.Indicator />
-              </Checkbox.Control>
-              <span className="text-[13px]">Push after commit</span>
-            </Checkbox.Content>
-          </Checkbox>
-          <span className="ml-auto text-xs text-muted">
-            {status.staged.length} file{status.staged.length === 1 ? '' : 's'} staged
-          </span>
-          <Button variant="primary" size="sm" isDisabled={!canCommit} onPress={doCommit} className="gap-1.5 px-4">
-            <Check className="size-4" />
-            {amend ? 'Amend' : 'Commit'}
-            {pushAfter ? ' & push' : ''}
-          </Button>
         </div>
       </div>
     </div>
